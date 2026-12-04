@@ -7,7 +7,7 @@ import {fileURLToPath} from 'node:url';
 import './build.mjs';
 
 const {default:worker} = await import('./dist/server/index.js');
-const directory=fileURLToPath(new URL('./.menu-data/',import.meta.url));
+const directory=process.env.MENUCASE_STORAGE_DIR || fileURLToPath(new URL('./.menu-data/',import.meta.url));
 await mkdir(directory,{recursive:true});
 const path=key=>join(directory,Buffer.from(key).toString('hex')+'.json');
 const operations=new Map();
@@ -47,7 +47,7 @@ const bucket={
   }
 };
 
-const port=Number(process.env.MENU_PORT ?? 4173);
+const port=Number(process.env.PORT ?? process.env.MENU_PORT ?? 4173);
 const origin='http://127.0.0.1:'+port;
 createServer(async (incoming,outgoing)=>{
   try {
@@ -68,4 +68,4 @@ createServer(async (incoming,outgoing)=>{
   } catch {
     outgoing.writeHead(500).end();
   }
-}).listen(port,'127.0.0.1',()=>console.log('На столе · '+origin));
+}).listen(port,process.env.HOST ?? '127.0.0.1',()=>console.log('MenuCase web · port '+port));
