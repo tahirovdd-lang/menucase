@@ -204,3 +204,12 @@ form{display:grid;gap:12px;margin:1rem 0}label{display:grid;gap:.35rem;color:var
 .pages-language-picker::after{position:absolute;inset-inline-end:.95rem;top:50%;pointer-events:none;transform:translateY(-65%) rotate(45deg)}
 .pages-language-picker select{position:static;min-height:44px;width:auto;max-width:calc(100vw - 116px);opacity:1;appearance:none;background:none;border:0;padding:.45rem 2.35rem .45rem 2.5rem;color:var(--ink);font-weight:600}
 .pages-language-picker select:focus{outline:none}
+
+/* Restaurant identity in administrator heading */
+.admin-restaurant-heading{display:grid;grid-template-columns:auto minmax(0,1fr);column-gap:20px;align-items:center}
+.admin-restaurant-heading .eyebrow{grid-column:1 / -1}
+.admin-restaurant-heading .admin-restaurant-logo{grid-column:1;grid-row:2;width:92px;height:92px;max-width:20vw;object-fit:contain;border-radius:12px}
+.admin-restaurant-heading #admin-title{grid-column:2;grid-row:2;min-width:0}
+.admin-restaurant-heading .admin-restaurant-logo[hidden]{display:none}
+.admin-restaurant-heading:has(.admin-restaurant-logo[hidden]) #admin-title{grid-column:1 / -1}
+@media(max-width:600px){.admin-restaurant-heading{column-gap:12px}.admin-restaurant-heading .admin-restaurant-logo{width:69px;height:69px}}
