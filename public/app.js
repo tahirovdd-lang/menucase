@@ -100,7 +100,7 @@ function updateSelection() {
   $('#previous').hidden = index===0;
   $('#next').hidden = index>=list.length-1;
   const details = $('#details');
-  details.replaceChildren(element('h2',item?.name ?? t('empty')));
+  details.replaceChildren(element('h2',item ? dishName(item) : t('empty')));
   if (item) details.append(element('p',dishDescription(item)),element('span',item.price,'price'));
 }
 function categoryUrl(group,section) {
