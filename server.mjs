@@ -281,7 +281,7 @@ async function api(request, url, env, sections) {
   if (route === 'me' && method === 'GET') {
     const signed = Boolean(identity);
     const restaurants = signed ? (await all(bucket,'restaurant/')).filter(canManageVenue) : [];
-    return json({email,verifiedEmail:email ? (active.address || email) : '',telegramId,telegramConfigured:telegramLoginConfigured(env),owner,role:owner?'system_admin':signed?'restaurant_admin':'guest',configured:googleConfigured(env),restaurants:restaurants.map(r=>owner?r:{name:r.name,slug:r.slug,enabled:r.enabled!==false})});
+    return json({email,verifiedEmail:email ? (active.address || email) : '',telegramId,telegramConfigured:telegramLoginConfigured(env),owner,role:owner?'system_admin':restaurants.length?'restaurant_admin':'guest',configured:googleConfigured(env),restaurants:restaurants.map(r=>owner?r:{name:r.name,slug:r.slug,enabled:r.enabled!==false})});
   }
   if (!identity) return error('Войдите через Google или Telegram.',401);
   if (route==='register' && method==='POST') {
