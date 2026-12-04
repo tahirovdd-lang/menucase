@@ -49,15 +49,15 @@ const bucket={
 };
 
 const env={...process.env,BUCKET:bucket,LOCAL_TRANSLATE:localTranslate,TRANSLATOR_READY:translatorReady,TRANSLATOR_BUSY:translatorBusy};
-let namesMigrated=false;
+let menuContentMigrated=false;
 let processingTranslation=false;
 async function processTranslationQueue() {
   if(processingTranslation) return;
   processingTranslation=true;
   try {
-    if(!namesMigrated) {
-      await worker.migrateMenuNames(env);
-      namesMigrated=true;
+    if(!menuContentMigrated) {
+      await worker.migrateMenuContent(env);
+      menuContentMigrated=true;
     }
     if(translatorReady() && !translatorBusy()) await worker.processTranslationJob(env);
   } catch(issue) {

@@ -88,22 +88,37 @@ class Translator:
                     current = candidate
             if current:
                 segments.append(current)
-        outputs = []
-        for segment in segments:
-            ids = self.tokens(segment, target)
-            if len(ids) > 120:
-                return ""
-            translated = self.generate(ids)
-            if not translated:
-                return ""
-            outputs.append(translated)
-        value = " ".join(outputs)
-        if target == "uz":
-            # MADLAD can return Uzbek in Cyrillic. Do not mistake raw Russian for Uzbek.
-            if re.search(r"\b(?:из|свежих|помидоров|лука|зелени|приготовленный)\b", value, re.I):
-                return ""
-            value = uzbek_latin(value)
-        return restore(value, replacements).strip()
+        def run(parts, language):
+            outputs = []
+            for segment in parts:
+                ids = self.tokens(segment, language)
+                if len(ids) > 120:
+                    return ""
+                translated = self.generate(ids)
+                if not translated:
+                    return ""
+                outputs.append(translated)
+            return " ".join(outputs)
+
+        def finish(value):
+            if target == "uz":
+                # Reject obvious Russian fragments before converting Uzbek Cyrillic.
+                if re.search(r"\b(?:из|свежих|помидоров|лука|зелени|приготовленный)\b", value, re.I):
+                    return ""
+                value = uzbek_latin(value)
+            return restore(value, replacements).strip()
+
+        value = finish(run(segments, target))
+        if value:
+            return value
+        # Short ingredient-heavy Russian phrases sometimes lose a placeholder in
+        # direct low-resource translation. Try an English intermediate, but only
+        # publish if every protected ingredient survives both stages.
+        if target != "en":
+            intermediate = run(segments, "en")
+            if intermediate and restore(intermediate, replacements):
+                return finish(run([intermediate], target))
+        return ""
 
 
 def main():
@@ -124,3 +139,4 @@ def main():
 
 if __name__ == "__main__":
     main()
+

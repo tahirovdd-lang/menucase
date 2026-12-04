@@ -43,6 +43,7 @@ let restaurant;
 let categoryPhotos={};
 const dishName=item=>item?.names?.[languageCode]?.trim() || item?.name || '';
 const dishDescription=item=>item?.descriptions?.[languageCode]?.trim() || item?.description || '';
+const ingredientName=marker=>marker?.names?.[languageCode]?.trim() || marker?.name || '';
 
 function element(tag,text,className) {
   const node = document.createElement(tag);
@@ -215,7 +216,7 @@ function addIngredientMarkers(frame,crop,markers) {
 
   for (const [column,entries] of [[left,byX.slice(0,split)],[right,byX.slice(split)]]) {
     for (const marker of entries.sort((a,b)=>a.y-b.y)) {
-      const label=element('span',marker.name,'ingredient-marker');
+      const label=element('span',ingredientName(marker),'ingredient-marker');
       const line=svg('line');
       const dot=svg('circle');
       dot.setAttribute('r',3);
@@ -332,7 +333,7 @@ function showDish(item) {
   if (markers.length) {
     copy.append(element('h2',t('ingredients')));
     const list=element('ul','','ingredient-list');
-    for (const marker of markers) list.append(element('li',marker.name));
+    for (const marker of markers) list.append(element('li',ingredientName(marker)));
     copy.append(list);
   }
   if (item.photo) {
@@ -957,7 +958,7 @@ async function manageMenu(venue,content) {
       entries=items.map(prepareEntry);
       drawEntries();
       const result=await request(endpoint+'/translate-menu',{method:'POST'});
-      status.textContent=!result.queued?(result.repaired?'Названия блюд обновлены.':'Все переводы уже заполнены.'):result.preparing
+      status.textContent=!result.queued?(result.repaired?'Переводы меню обновлены.':'Все переводы уже заполнены.'):result.preparing
         ? 'Перевод поставлен в очередь. Модель ещё загружается.'
         : 'Перевод меню запущен. Переводы сохраняются автоматически.';
     } finally {repair.disabled=false;}
@@ -1042,7 +1043,7 @@ async function manageMenu(venue,content) {
           for(let retry=0;retry<45;retry++) {
             if(!fields.isConnected) return;
             part=await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,description,target})});
-            if(part.preparing || !part.busy || part.names?.[target] || part.descriptions?.[target]) break;
+            if(part.preparing || !part.busy || (part.names?.[target] && (!description || part.descriptions?.[target]))) break;
             await new Promise(resolve=>setTimeout(resolve,1000));
           }
           if(part.preparing) preparing=true;

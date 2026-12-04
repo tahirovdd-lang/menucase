@@ -86,7 +86,7 @@ async function photoInfo(file) {
 
 
 const translationCodes=['uz','en','tg','tr','zh','es'];
-const translationVersion='madlad400-3b-q2-menu-glossary-v2';
+const translationVersion='madlad400-3b-q2-menu-glossary-v3';
 // Reviewed dish names are available immediately, even while local inference is unavailable.
 // Exact matches only: do not guess ingredients or replace manually translated names.
 const dishNames=new Map(Object.entries({
@@ -137,14 +137,140 @@ function usableName(value,target,source) {
   return validTranslation(value,100,target,source) &&
     !(target==='zh' && /\p{Script=Cyrillic}/u.test(value));
 }
-function withKnownNames(item) {
-  const names={...item.names};
-  for(const target of translationCodes) {
-    if(usableName(names[target],target,item.name)) continue;
-    const value=knownName(item.name,target);
-    if(value) names[target]=value;
+// Full-match culinary dictionary. No partial translation of unrecognized recipes.
+// Entries preserve the actual ingredient (including preparation, when specified).
+const ingredients=new Map();
+for(const [aliases,values] of [
+  ['помидор|помидоры|помидоров|томат|томаты|томатов',['Pomidor','Tomatoes','Помидор','Domates','番茄','Tomates']],
+  ['лук|лука|репчатый лук|репчатого лука',['Piyoz','Onion','Пиёз','Soğan','洋葱','Cebolla']],
+  ['красный лук|красного лука',['Qizil piyoz','Red onion','Пиёзи сурх','Kırmızı soğan','红洋葱','Cebolla roja']],
+  ['зелень|зелени',['Koʻkatlar','Herbs','Кабудӣ','Yeşillik','香草','Hierbas']],
+  ['огурец|огурцы|огурцов',['Bodring','Cucumber','Бодиринг','Salatalık','黄瓜','Pepino']],
+  ['чеснок|чеснока',['Sarimsoq','Garlic','Сирпиёз','Sarımsak','大蒜','Ajo']],
+  ['морковь|моркови',['Sabzi','Carrot','Сабзӣ','Havuç','胡萝卜','Zanahoria']],
+  ['картофель|картофеля|картошка|картошки',['Kartoshka','Potatoes','Картошка','Patates','土豆','Patatas']],
+  ['баклажан|баклажаны|баклажанов',['Baqlajon','Eggplant','Боимҷон','Patlıcan','茄子','Berenjena']],
+  ['болгарский перец|болгарского перца',['Bulgʻor qalampiri','Bell pepper','Қаламфури булғорӣ','Dolmalık biber','甜椒','Pimiento']],
+  ['сладкий перец|сладкого перца',['Shirin qalampir','Sweet pepper','Қаламфури ширин','Tatlı biber','甜椒','Pimiento dulce']],
+  ['острый перец|острого перца',['Achchiq qalampir','Hot pepper','Қаламфури тез','Acı biber','辣椒','Chile picante']],
+  ['перец|перца',['Qalampir','Pepper','Қаламфур','Biber','胡椒','Pimienta']],
+  ['черный перец|черного перца',['Qora murch','Black pepper','Мурчи сиёҳ','Karabiber','黑胡椒','Pimienta negra']],
+  ['соль|соли',['Tuz','Salt','Намак','Tuz','盐','Sal']],
+  ['сахар|сахара',['Shakar','Sugar','Шакар','Şeker','糖','Azúcar']],
+  ['говядина|говядины',['Mol goʻshti','Beef','Гӯшти гов','Dana eti','牛肉','Carne de res']],
+  ['баранина|баранины',['Qoʻy goʻshti','Lamb','Гӯшти гӯсфанд','Kuzu eti','羊肉','Carne de cordero']],
+  ['свинина|свинины',['Choʻchqa goʻshti','Pork','Гӯшти хук','Domuz eti','猪肉','Carne de cerdo']],
+  ['курица|курицы|куриное мясо|куриного мяса',['Tovuq goʻshti','Chicken','Гӯшти мурғ','Tavuk','鸡肉','Pollo']],
+  ['куриное филе|куриного филе',['Tovuq filesi','Chicken fillet','Филеи мурғ','Tavuk fileto','鸡胸肉','Filete de pollo']],
+  ['рыба|рыбы',['Baliq','Fish','Моҳӣ','Balık','鱼','Pescado']],
+  ['креветки|креветка|креветок',['Krevetka','Shrimp','Майгу','Karides','虾','Camarones']],
+  ['рис|риса',['Guruch','Rice','Биринҷ','Pirinç','米饭','Arroz']],
+  ['мука|муки',['Un','Flour','Орд','Un','面粉','Harina']],
+  ['тесто|теста',['Xamir','Dough','Хамир','Hamur','面团','Masa']],
+  ['лапша|лапши',['Lagʻmon xamiri','Noodles','Угро','Erişte','面条','Fideos']],
+  ['яйцо|яйца|яиц',['Tuxum','Eggs','Тухм','Yumurta','鸡蛋','Huevos']],
+  ['молоко|молока',['Sut','Milk','Шир','Süt','牛奶','Leche']],
+  ['сыр|сыра',['Pishloq','Cheese','Панир','Peynir','奶酪','Queso']],
+  ['сметана|сметаны',['Smetana','Sour cream','Қаймоқи турш','Ekşi krema','酸奶油','Crema agria']],
+  ['сливки|сливок',['Qaymoq','Cream','Қаймоқ','Krema','奶油','Nata']],
+  ['сливочное масло|сливочного масла',['Sariyogʻ','Butter','Равғани маска','Tereyağı','黄油','Mantequilla']],
+  ['растительное масло|растительного масла',['Oʻsimlik yogʻi','Vegetable oil','Равғани растанӣ','Bitkisel yağ','植物油','Aceite vegetal']],
+  ['оливковое масло|оливкового масла',['Zaytun moyi','Olive oil','Равғани зайтун','Zeytinyağı','橄榄油','Aceite de oliva']],
+  ['грибы|грибов',['Qoʻziqorin','Mushrooms','Занбӯруғ','Mantar','蘑菇','Champiñones']],
+  ['шампиньоны|шампиньонов',['Shampinyon','Button mushrooms','Шампинйон','Kültür mantarı','双孢蘑菇','Champiñones']],
+  ['листья салата|листьев салата',['Salat barglari','Lettuce','Барги хӯриш','Marul','生菜','Lechuga']],
+  ['руккола|рукколы',['Rukkola','Arugula','Руккола','Roka','芝麻菜','Rúcula']],
+  ['петрушка|петрушки',['Petrushka','Parsley','Ҷаъфарӣ','Maydanoz','欧芹','Perejil']],
+  ['укроп|укропа',['Shivit','Dill','Шибит','Dereotu','莳萝','Eneldo']],
+  ['кинза|кинзы',['Kashnich','Cilantro','Кашнич','Kişniş','香菜','Cilantro']],
+  ['базилик|базилика',['Rayhon','Basil','Райҳон','Fesleğen','罗勒','Albahaca']],
+  ['лимон|лимона',['Limon','Lemon','Лимӯ','Limon','柠檬','Limón']],
+  ['орехи|орехов|орех',['Yongʻoqlar','Nuts','Чормағз','Kuruyemiş','坚果','Frutos secos']],
+  ['грецкие орехи|грецких орехов',['Yongʻoq','Walnuts','Чормағз','Ceviz','核桃','Nueces']],
+  ['кунжут|кунжута',['Kunjut','Sesame','Кунҷит','Susam','芝麻','Sésamo']],
+  ['соус|соуса',['Sous','Sauce','Соус','Sos','酱汁','Salsa']],
+  ['соевый соус|соевого соуса',['Soya sousi','Soy sauce','Соуси соя','Soya sosu','酱油','Salsa de soja']],
+  ['майонез|майонеза',['Mayonez','Mayonnaise','Майонез','Mayonez','蛋黄酱','Mayonesa']],
+  ['специи|специй',['Ziravorlar','Spices','Ҳанут','Baharatlar','香料','Especias']],
+  ['зира|зиры',['Zira','Cumin','Зира','Kimyon','孜然','Comino']],
+  ['свежие овощи|свежих овощей',['Yangi sabzavotlar','Fresh vegetables','Сабзавоти тару тоза','Taze sebzeler','新鲜蔬菜','Verduras frescas']],
+  ['свежие помидоры|свежих помидоров',['Yangi pomidorlar','Fresh tomatoes','Помидори тару тоза','Taze domates','新鲜番茄','Tomates frescos']],
+  ['свежие огурцы|свежих огурцов',['Yangi bodring','Fresh cucumber','Бодиринги тару тоза','Taze salatalık','新鲜黄瓜','Pepino fresco']],
+  ['свежая зелень|свежей зелени',['Yangi koʻkatlar','Fresh herbs','Кабудии тару тоза','Taze yeşillik','新鲜香草','Hierbas frescas']],
+  ['овощи|овощей',['Sabzavotlar','Vegetables','Сабзавот','Sebzeler','蔬菜','Verduras']],
+  ['вода|воды',['Suv','Water','Об','Su','水','Agua']],
+  ['помидоры черри|томаты черри|помидоров черри',['Cherri pomidorlari','Cherry tomatoes','Помидори черри','Çeri domates','圣女果','Tomates cherry']],
+  ['сыр фета|фета|сыра фета',['Feta pishlogʻi','Feta cheese','Панири фета','Feta peyniri','菲达奶酪','Queso feta']],
+  ['оливки|оливок',['Zaytun','Olives','Зайтун','Zeytin','橄榄','Aceitunas']],
+  ['кукуруза|кукурузы',['Makkajoʻxori','Corn','Ҷуворимакка','Mısır','玉米','Maíz']],
+  ['капуста|капусты',['Karam','Cabbage','Карам','Lahana','卷心菜','Repollo']],
+  ['пекинская капуста|пекинской капусты',['Pekin karami','Chinese cabbage','Карами пекинӣ','Çin lahanası','大白菜','Col china']],
+  ['фасоль|фасоли',['Loviya','Beans','Лӯбиё','Fasulye','豆类','Frijoles']],
+  ['нут|нута',['Noʻxat','Chickpeas','Нахӯд','Nohut','鹰嘴豆','Garbanzos']],
+  ['мед|меда',['Asal','Honey','Асал','Bal','蜂蜜','Miel']]
+]) for(const alias of aliases.split('|')) ingredients.set(alias,values);
+function knownText(source,target,kind) {
+  const index=translationCodes.indexOf(target);
+  if(index<0) return '';
+  if(kind==='names') return knownName(source,target);
+  const normalized=normalizeName(source);
+  if(kind==='marker') return ingredients.get(normalized)?.[index] ?? knownName(source,target);
+  let text=normalizeName(String(source).replace(/[,;]?\s*\r?\n\s*/g,'; '));
+  let prefix='';
+  const label=text.match(/^(состав|ингредиенты)\s*:\s*/u);
+  if(label) {
+    prefix=['Tarkibi: ','Ingredients: ','Таркиб: ','İçindekiler: ','配料：','Ingredientes: '][index];
+    text=text.slice(label[0].length);
   }
-  return {...item,names};
+  const salad=text.match(/^(свежий салат из|салат из)\s+(.+)$/u);
+  if(salad) text=salad[2];
+  const period=text.endsWith('.');
+  if(period) text=text.slice(0,-1).trim();
+  const parts=text.split(/\s*(?:[,;]|\s+и\s+)\s*/u);
+  if(!parts.length) return '';
+  const translated=parts.map(part=>ingredients.get(part)?.[index]);
+  if(translated.some(value=>!value)) return '';
+  const list=translated.map((value,i)=>index===4||(!i&&!prefix&&!salad)?value:value[0].toLowerCase()+value.slice(1)).join(index===4?'、':', ');
+  const saladPrefix=salad ? (salad[1]==='свежий салат из'
+    ? ['Yangi salat: ','Fresh salad with ','Хӯриши тару тоза аз ','Taze salata: ','新鲜沙拉：','Ensalada fresca de '][index]
+    : ['Salat: ','Salad with ','Хӯриш аз ','Salata: ','沙拉：','Ensalada de '][index]) : '';
+  return prefix+saladPrefix+list+(period?(index===4?'。':'.'):'');
+}
+function translatedFieldUsable(value,limit,target,source,kind) {
+  // Single-word Tajik ingredient names may legitimately coincide with Russian.
+  if(!(kind==='names'?usableName(value,target,source):validTranslation(value,limit,target,source))
+    || (target==='zh' && /\p{Script=Cyrillic}/u.test(value))) return false;
+  if(target==='tg' && normalizeName(value)===normalizeName(source)) {
+    const known=knownText(source,target,kind);
+    if(known && normalizeName(known)!==normalizeName(source)) return false;
+  }
+  return true;
+}
+function menuFields(item) {
+  const fields={names:{source:item.name,limit:100,kind:'names'},
+    descriptions:{source:item.description||'',limit:500,kind:'descriptions'}};
+  const existing={names:item.names,descriptions:item.descriptions};
+  for(const [index,marker] of (item.markers??[]).entries()) {
+    fields['marker'+index]={source:marker.name,limit:120,kind:'marker'};
+    existing['marker'+index]=marker.names;
+  }
+  return {fields,existing};
+}
+function mergeFields(item,translated) {
+  return {...item,names:{...item.names,...translated.names},descriptions:{...item.descriptions,...translated.descriptions},
+    ...(Array.isArray(item.markers)?{markers:item.markers.map((marker,index)=>({...marker,names:{...marker.names,...translated['marker'+index]}}))}:{})};
+}
+function withKnownContent(item) {
+  const {fields,existing}=menuFields(item), translated={};
+  for(const [field,{source,limit,kind}] of Object.entries(fields)) {
+    if(!source) continue;
+    for(const target of translationCodes) {
+      if(translatedFieldUsable(existing[field]?.[target],limit,target,source,kind)) continue;
+      const value=knownText(source,target,kind);
+      if(value && translatedFieldUsable(value,limit,target,source,kind)) (translated[field]??={})[target]=value;
+    }
+  }
+  return mergeFields(item,translated);
 }
 function validTranslation(value,limit,target,source) {
   if(typeof value!=='string' || !value.trim() || value.length>limit ||
@@ -163,23 +289,24 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
   const bucket=env.BUCKET;
   for(const target of targets) {
     const jobs=[];
-    for(const [field,{source,limit}] of Object.entries(fields)) {
-      if(!source || (field==='names' ? usableName(existing[field]?.[target],target,source) : existing[field]?.[target]?.trim())) continue;
-      const known=field==='names' && knownName(source,target);
-      if(known) {result[field][target]=known;continue;}
-      const cacheKey='translation-shared/'+await hash(JSON.stringify([translationVersion,field,target,source]));
+    for(const [field,{source,limit,kind=field}] of Object.entries(fields)) {
+      if(!source || translatedFieldUsable(existing[field]?.[target],limit,target,source,kind)) continue;
+      const known=knownText(source,target,kind);
+      if(known && translatedFieldUsable(known,limit,target,source,kind)) {result[field][target]=known;continue;}
+      const cacheKey='translation-shared/'+await hash(JSON.stringify([translationVersion,kind,target,source]));
       let cached;
       try {cached=await read(bucket,cacheKey);} catch {}
-      if((field==='names'?usableName(cached?.value,target,source):validTranslation(cached?.value,limit,target,source))) result[field][target]=cached.value;
-      else jobs.push({field,source,limit,cacheKey});
+      if(translatedFieldUsable(cached?.value,limit,target,source,kind)) result[field][target]=cached.value;
+      else jobs.push({field,source,limit,kind,cacheKey});
     }
     if(!jobs.length || typeof env.LOCAL_TRANSLATE!=='function') continue;
-    try {
-      const values=await env.LOCAL_TRANSLATE(jobs.map(job=>job.source),target);
+    for(let offset=0;offset<jobs.length;offset+=2) try {
+      const batch=jobs.slice(offset,offset+2);
+      const values=await env.LOCAL_TRANSLATE(batch.map(job=>job.source),target);
       if(!Array.isArray(values)) continue;
-      for(const [index,job] of jobs.entries()) {
+      for(const [index,job] of batch.entries()) {
         const value=typeof values[index]==='string'?values[index].trim():'';
-        if(!(job.field==='names'?usableName(value,target,job.source):validTranslation(value,job.limit,target,job.source))) continue;
+        if(!translatedFieldUsable(value,job.limit,target,job.source,job.kind)) continue;
         result[job.field][target]=value;
         try {await write(bucket,job.cacheKey,{value});} catch {}
       }
@@ -189,8 +316,9 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
 }
 
 function missingMenuTranslations(item) {
-  return translationCodes.reduce((count,code)=>count+(!usableName(item.names?.[code],code,item.name)?1:0)+
-    (item.description?.trim() && !item.descriptions?.[code]?.trim()?1:0),0);
+  const {fields,existing}=menuFields(item);
+  return Object.entries(fields).reduce((count,[field,{source,limit,kind}])=>count+
+    (source?translationCodes.filter(code=>!translatedFieldUsable(existing[field]?.[code],limit,code,source,kind)).length:0),0);
 }
 
 async function repairMenuItem(env,slug,id,targets=translationCodes) {
@@ -201,10 +329,9 @@ async function repairMenuItem(env,slug,id,targets=translationCodes) {
   const item=await stored.json();
   const before=missingMenuTranslations(item);
   if(!before) return {item,added:0,remaining:0};
-  const translated=await translateMenuFields(env,{
-    names:{source:item.name,limit:100}, descriptions:{source:item.description || '',limit:500}
-  },{names:item.names,descriptions:item.descriptions},targets);
-  const updated={...item,names:{...item.names,...translated.names},descriptions:{...item.descriptions,...translated.descriptions}};
+  const {fields,existing}=menuFields(item);
+  const translated=await translateMenuFields(env,fields,existing,targets);
+  const updated=mergeFields(item,translated);
   const remaining=missingMenuTranslations(updated);
   if(remaining===before) return {item,added:0,remaining};
   const saved=await bucket.put(key,JSON.stringify(updated),{onlyIf:{etagMatches:stored.etag}});
@@ -214,30 +341,30 @@ async function repairMenuItem(env,slug,id,targets=translationCodes) {
 // A durable queue: saving the dish does not wait for CPU inference.
 async function queueMenuTranslation(bucket,slug,item) {
   if(!missingMenuTranslations(item)) return false;
-  const key='translation-job/'+slug+'/'+item.id+'/'+await hash(JSON.stringify([item.name,item.description ?? '']));
-  await bucket.put(key,JSON.stringify({slug,id:item.id,attempt:0,next:0,target:0}),{onlyIf:{etagDoesNotMatch:'*'}});
+  const key='translation-job/'+slug+'/'+item.id+'/'+await hash(JSON.stringify(['v3',item.name,item.description ?? '',(item.markers??[]).map(marker=>marker.name)]));
+  await bucket.put(key,JSON.stringify({slug,id:item.id,version:3,attempt:0,next:0,target:0}),{onlyIf:{etagDoesNotMatch:'*'}});
   return true;
 }
 
-async function repairStoredNames(bucket,slug,item) {
+async function repairStoredContent(bucket,slug,item) {
   const key='item/'+slug+'/'+item.id;
   const stored=await bucket.get(key);
   if(!stored) return null;
   const current=await stored.json();
-  const updated=withKnownNames(current);
-  if(JSON.stringify(current.names??{})===JSON.stringify(updated.names)) return current;
+  const updated=withKnownContent(current);
+  if(JSON.stringify(current)===JSON.stringify(updated)) return current;
   const saved=await bucket.put(key,JSON.stringify(updated),{onlyIf:{etagMatches:stored.etag}});
   return saved?updated:null;
 }
-// Revisit old items once on this release, including incorrectly filled Russian titles.
-async function migrateMenuNames(env) {
+// Revisit old items once on this release, including untranslated descriptions and ingredient markers.
+async function migrateMenuContent(env) {
   const bucket=env.BUCKET;
-  const marker='translation-migration/names-v2';
+  const marker='translation-migration/menu-content-v3';
   if(await bucket.get(marker)) return;
   for(const restaurant of await all(bucket,'restaurant/')) {
     if(!slugValid(restaurant.slug??'')) continue;
     for(const item of await menuItems(bucket,'item/'+restaurant.slug+'/')) {
-      const updated=await repairStoredNames(bucket,restaurant.slug,item);
+      const updated=await repairStoredContent(bucket,restaurant.slug,item);
       if(updated) await queueMenuTranslation(bucket,restaurant.slug,updated);
     }
   }
@@ -253,6 +380,7 @@ async function processTranslationJob(env) {
       const stored=await bucket.get(key);
       if(!stored) continue;
       const job=await stored.json();
+      if(job.version!==3) {await bucket.delete(key);return true;}
       if(job.next>Date.now()) continue;
       if(!slugValid(job.slug) || !idValid(job.id) || !await read(bucket,'restaurant/'+job.slug)) {
         await bucket.delete(key);return true;
@@ -456,7 +584,7 @@ async function api(request, url, env, sections) {
       const object = await bucket.get('photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Фото не найдено.',404);
     }
-    const items = (await menuItems(bucket,prefix)).map(withKnownNames);
+    const items = (await menuItems(bucket,prefix)).map(withKnownContent);
     const categoryPhotos={};
     for (const category of ['food','drinks','alcohol']) {
       if (await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
@@ -640,9 +768,9 @@ async function api(request, url, env, sections) {
     let queued=0;
     let repaired=0;
     for(const item of items) {
-      const updated=await repairStoredNames(bucket,slug,item);
+      const updated=await repairStoredContent(bucket,slug,item);
       if(!updated) continue;
-      if(JSON.stringify(item.names??{})!==JSON.stringify(updated.names)) repaired++;
+      if(JSON.stringify(item)!==JSON.stringify(updated)) repaired++;
       if(await queueMenuTranslation(bucket,slug,updated)) queued++;
     }
     return json({queued,repaired,preparing:env.TRANSLATOR_READY?.()===false});
@@ -729,8 +857,17 @@ async function api(request, url, env, sections) {
         }
       }
     }
+    for(const marker of markers) {
+      const old=(previous?.markers??[]).find(entry=>entry.name===marker.name);
+      const saved={};
+      for(const code of translationCodes) {
+        const value=old?.names?.[code];
+        if(translatedFieldUsable(value,120,code,marker.name,'marker')) saved[code]=value;
+      }
+      marker.names=saved;
+    }
     if(!description) for(const code of translationCodes) delete descriptions[code];
-    const item = withKnownNames({id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')});
+    const item = withKnownContent({id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')});
     if (Object.keys(nutrition).length) item.nutrition=nutrition;
     if (section) item.section=section;
     try {
@@ -757,7 +894,7 @@ async function api(request, url, env, sections) {
 
 export function app(assets,sectionIds) {
   const sections=new Set(sectionIds);
-  return {migrateMenuNames:env=>migrateMenuNames(env),processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
+  return {migrateMenuContent:env=>migrateMenuContent(env),processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
     const url = new URL(request.url);
     try {
       if (url.pathname.startsWith('/api/')) return await api(request,url,env,sections);

@@ -30,6 +30,7 @@ TERMS = [
     (r"баранин(?:а|ы|ой|е|у)", ["qoʻy goʻshti", "lamb", "гӯшти гӯсфанд", "kuzu eti", "羊肉", "carne de cordero"]),
     (r"свинин(?:а|ы|ой|е|у)", ["choʻchqa goʻshti", "pork", "гӯшти хук", "domuz eti", "猪肉", "carne de cerdo"]),
     (r"куриц(?:а|ы|ей|е|у)|курин(?:ое|ого|ым|ому|ом) мяс(?:о|а|ом|у|е)", ["tovuq goʻshti", "chicken", "гӯшти мурғ", "tavuk", "鸡肉", "pollo"]),
+    (r"мяс(?:о|а|ом|у|е)", ["goʻsht", "meat", "гӯшт", "et", "肉", "carne"]),
     (r"кревет(?:ка|ки|ок|ками|кам|ках|кой|ку)", ["krevetka", "shrimp", "майгу", "karides", "虾", "camarones"]),
     (r"рыб(?:а|ы|ой|е|у)", ["baliq", "fish", "моҳӣ", "balık", "鱼", "pescado"]),
     (r"яйц(?:о|а|ом|у|е|ами|ам|ах)|яиц", ["tuxum", "eggs", "тухм", "yumurta", "鸡蛋", "huevos"]),

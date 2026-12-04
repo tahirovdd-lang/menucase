@@ -123,7 +123,7 @@ test('known titles are repaired without model; existing manual translations and 
   assert.equal(publicMenu.items[0].names.en,'Shakarob salad');
   assert.equal(publicMenu.items[0].names.es,'Ensalada de tomate');
   assert.equal((await (await f.bucket.get(key)).json()).names.en,'Шакароб');
-  await f.worker.migrateMenuNames(f.env);
+  await f.worker.migrateMenuContent(f.env);
   const saved=await (await f.bucket.get(key)).json();
   assert.deepEqual(saved.names,{uz:'Shakarob',en:'Shakarob salad',tg:'Шакароб',tr:'Şakarob salatası',zh:'沙卡罗布沙拉',es:'Ensalada de tomate'});
   assert.equal(saved.photoId,item.photoId);
@@ -147,11 +147,77 @@ test('incorrect non-dictionary names are queued and replaced by local inference'
   const key='item/'+slug+'/'+id;
   const item=await (await f.bucket.get(key)).json();
   await f.put(key,{...item,name:'Свежий салат',description:'',names:{uz:'Свежий салат',en:'Свежий салат',tg:'Свежий салат',tr:'Свежий салат',zh:'Свежий салат',es:'Ensalada fresca'}});
-  await f.worker.migrateMenuNames(f.env);
+  await f.worker.migrateMenuContent(f.env);
   for(let i=0;i<6;i++) await f.worker.processTranslationJob(f.env);
   const saved=await (await f.bucket.get(key)).json();
   assert.equal(saved.names.en,'Salad');
   assert.equal(saved.names.tg,'Хӯриш');
   assert.equal(saved.names.zh,'沙拉');
   assert.equal(saved.names.es,'Ensalada fresca');
+});
+
+test('composition and marker labels translate offline for all six target languages, with coordinates and source intact',async()=>{
+  const f=fixture();
+  await f.initialized;
+  f.setReady(false);
+  f.env.LOCAL_TRANSLATE=async()=>{throw new Error('offline');};
+  const key='item/'+slug+'/'+id;
+  const source='Салат из свежих помидоров, лука и зелени.';
+  const item=await (await f.bucket.get(key)).json();
+  const markers=[{name:'Помидоры',x:12,y:34},{name:'Лук',x:55,y:67},{name:'Зелень',x:87,y:90}];
+  await f.put(key,{...item,description:source,descriptions:Object.fromEntries(codes.map(code=>[code,source])),markers});
+  const menu=await (await f.worker.fetch(new Request(origin+'/api/restaurants/'+slug),f.env)).json();
+  const publicItem=menu.items[0];
+  assert.equal(publicItem.descriptions.en,'Salad with fresh tomatoes, onion, herbs.');
+  assert.equal(publicItem.descriptions.zh,'沙拉：新鲜番茄、洋葱、香草。');
+  assert.equal(publicItem.markers[1].names.es,'Cebolla');
+  assert.equal(publicItem.markers[1].x,55);
+  assert.equal(publicItem.markers[1].y,67);
+  await f.worker.migrateMenuContent(f.env);
+  const saved=await (await f.bucket.get(key)).json();
+  assert.equal(saved.description,source);
+  assert.equal(saved.photoId,item.photoId);
+  for(const code of codes) {
+    assert.ok(saved.descriptions[code] && saved.descriptions[code]!==source);
+    assert.ok(saved.markers.every(marker=>marker.names[code]));
+  }
+  const manual=await (await f.post('translate',{name:'Шакароб',description:'Состав: помидоры, лук, зелень',target:'en'})).json();
+  assert.equal(manual.descriptions.en,'Ingredients: tomatoes, onion, herbs');
+  const savedNew=await (await f.save({name:'Шакароб',description:source,markers:JSON.stringify(markers)})).json();
+  assert.equal(savedNew.item.markers[0].names.en,'Tomatoes');
+  assert.equal(savedNew.translationQueued,false);
+  // An unknown ingredient must not disappear in a partial dictionary result.
+  const unknown=await (await f.post('translate',{name:'Шакароб',description:'Состав: помидоры, неизвестный овощ',target:'en'})).json();
+  assert.deepEqual(unknown.descriptions,{});
+});
+
+test('full descriptions and unknown markers are repaired through local model batches, preserving valid existing translations',async()=>{
+  const f=fixture();
+  await f.initialized;
+  const key='item/'+slug+'/'+id;
+  const item=await (await f.bucket.get(key)).json();
+  const source='Приготовлено по домашнему рецепту';
+  const labels=['Авторская заправка','Домашняя приправа','Особый гарнир'];
+  await f.put(key,{...item,description:source,descriptions:{en:source,es:'Preparado según una receta casera'},
+    markers:labels.map((name,i)=>({name,x:i,y:20,names:{en:name}}))});
+  const outputs={
+    uz:['Uy retsepti asosida tayyorlangan','Maxsus sous','Uy ziravori','Maxsus garnir'],
+    en:['Prepared using a homemade recipe','Signature dressing','Homemade seasoning','Special side dish'],
+    tg:['Аз рӯйи дастури хонагӣ омода шудааст','Хӯриши махсус','Ҳанути хонагӣ','Гарнири махсус'],
+    tr:['Ev tarifine göre hazırlanmıştır','Özel sos','Ev baharatı','Özel garnitür'],
+    zh:['按家庭食谱烹制','特色酱汁','自制调料','特色配菜'],
+    es:['Preparado según una receta casera','Aderezo de la casa','Condimento casero','Guarnición especial']
+  };
+  f.env.LOCAL_TRANSLATE=async(texts,target)=>{
+    assert.ok(texts.length<=2);
+    return texts.map(text=>outputs[target][[source,...labels].indexOf(text)]??words[target]);
+  };
+  await f.worker.migrateMenuContent(f.env);
+  for(let i=0;i<6;i++) await f.worker.processTranslationJob(f.env);
+  const saved=await (await f.bucket.get(key)).json();
+  assert.deepEqual(saved.descriptions,Object.fromEntries(codes.map(code=>[code,outputs[code][0]])));
+  for(let i=0;i<labels.length;i++) {
+    assert.equal(saved.markers[i].name,labels[i]);
+    for(const code of codes) assert.equal(saved.markers[i].names[code],outputs[code][i+1]);
+  }
 });
