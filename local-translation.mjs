@@ -13,8 +13,8 @@ const ready=()=>process.env.MENUCASE_LOCAL_TRANSLATION!=='0' &&
 let active=false;
 let child=null;
 
-// No public listener, one low-priority inference process at a time, with a hard deadline.
-async function translate(texts,target) {
+// No public listener, one CPU inference process at a time, with a hard deadline.
+async function translate(texts,target,{background=false}={}) {
   if(!ready() || active) return [];
   active=true;
   try {
@@ -23,7 +23,7 @@ async function translate(texts,target) {
       let pending='';
       let finished=false;
       let timer;
-      child=spawn('nice',['-n','10',python,script],{
+      child=spawn(python,[script],{
         env:{PATH:process.env.PATH,LANG:'C.UTF-8',MENUCASE_MODEL_PATH:model,OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1',
           MKL_NUM_THREADS:'1',PYTHONUNBUFFERED:'1'},
         stdio:['pipe','pipe','pipe']
@@ -36,7 +36,8 @@ async function translate(texts,target) {
         child=null;
         resolve(values);
       };
-      timer=setTimeout(()=>inference.kill('SIGKILL'),40000);
+      let timedOut=false;
+      timer=setTimeout(()=>{timedOut=true;inference.kill('SIGKILL');},background?120000:40000);
       inference.stdout.setEncoding('utf8');
       inference.stdout.on('data',chunk=>{
         pending+=chunk;
@@ -56,7 +57,10 @@ async function translate(texts,target) {
       inference.stdin.on('error',()=>{});
       inference.on('error',done);
       inference.on('close',code=>{
-        if(code!==0 && !values.some(Boolean)) console.warn('MenuCase: local translation worker exited without a result');
+        const count=values.filter(Boolean).length;
+        if(timedOut) console.warn('MenuCase: local translation timeout',target,count+'/'+values.length);
+        else if(code!==0 || !count) console.warn('MenuCase: local translation worker',target,'exit='+code,count+'/'+values.length);
+        else if(background) console.log('MenuCase: local translation',target,count+'/'+values.length);
         done();
       });
       inference.stdin.end(JSON.stringify({texts,target}));
@@ -67,3 +71,4 @@ async function translate(texts,target) {
 function stop(){child?.kill('SIGKILL');}
 const busy=()=>active;
 export {ready,translate,stop,busy};
+

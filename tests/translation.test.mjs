@@ -213,7 +213,7 @@ test('full descriptions and unknown markers are repaired through local model bat
     return texts.map(text=>outputs[target][[source,...labels].indexOf(text)]??words[target]);
   };
   await f.worker.migrateMenuContent(f.env);
-  for(let i=0;i<6;i++) await f.worker.processTranslationJob(f.env);
+  for(let i=0;i<18;i++) await f.worker.processTranslationJob(f.env);
   const saved=await (await f.bucket.get(key)).json();
   assert.deepEqual(saved.descriptions,Object.fromEntries(codes.map(code=>[code,outputs[code][0]])));
   for(let i=0;i<labels.length;i++) {

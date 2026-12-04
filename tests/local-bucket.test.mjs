@@ -61,8 +61,8 @@ test('real filesystem: existing restaurant migration persists queue and repairs 
   const env={BUCKET:bucket,TRANSLATOR_READY:()=>true,LOCAL_TRANSLATE:async(texts,target)=>texts.map(text=>translations[target][text===original?0:1])};
   await worker.migrateMenuContent(env);
   assert.equal((await bucket.list({prefix:'translation-job/'})).objects.length,1);
-  assert.ok(await bucket.get('translation-migration/menu-content-v4'));
-  for(let i=0;i<6;i++) assert.equal(await worker.processTranslationJob(env),true);
+  assert.ok(await bucket.get('translation-migration/menu-content-v5'));
+  for(let i=0;i<12;i++) assert.equal(await worker.processTranslationJob(env),true);
   const saved=await (await bucket.get(key)).json();
   for(const [code,values] of Object.entries(translations)) {
     assert.equal(saved.descriptions[code],values[0]);
@@ -76,4 +76,34 @@ test('real filesystem: existing restaurant migration persists queue and repairs 
   const response=await worker.fetch(new Request('https://menu.test/api/restaurants/'+slug),env);
   assert.equal(response.status,200);
   assert.equal((await response.json()).items[0].descriptions.en,translations.en[0]);
+});
+
+test('all languages get descriptions first; one failing language and ingredient labels do not block the rest',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'menucase-fair-queue-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const bucket=await createLocalBucket(directory);
+  const slug='the-mohon',id='00000000-0000-4000-8000-000000000002';
+  const key='item/'+slug+'/'+id,description='Приготовлено по домашнему рецепту';
+  const markers=Array.from({length:12},(_,i)=>({name:'Авторская заправка '+i,x:i,y:30}));
+  await bucket.put('restaurant/'+slug,JSON.stringify({slug,name:'Restaurant'}));
+  await bucket.put(key,JSON.stringify({id,name:'Шакароб',description,descriptions:{},markers,category:'food',created:1}));
+  const worker=app({},[]);
+  const seen=[];
+  const translations={uz:'',en:'Homemade recipe',tg:'Бо дастури хонагӣ омода шудааст',tr:'Ev tarifine göre hazırlandı',zh:'按家庭食谱制作',es:'Preparado según una receta casera'};
+  const env={BUCKET:bucket,TRANSLATOR_READY:()=>true,LOCAL_TRANSLATE:async(texts,target,options)=>{
+    assert.equal(options.background,true);
+    seen.push([target,...texts]);
+    return texts.map(text=>text===description?translations[target]:'');
+  }};
+  await worker.migrateMenuContent(env);
+  for(let i=0;i<6;i++) await worker.processTranslationJob(env);
+  assert.deepEqual(seen.map(([target])=>target),['uz','en','tg','tr','zh','es']);
+  assert.ok(seen.every(([,source,...rest])=>source===description && rest.length===0));
+  const saved=await (await bucket.get(key)).json();
+  for(const [code,value] of Object.entries(translations)) if(value) assert.equal(saved.descriptions[code],value);
+  assert.ok(saved.markers.every(marker=>Object.keys(marker.names).length===0));
+  const {key:jobKey}=(await bucket.list({prefix:'translation-job/'})).objects[0];
+  const job=await (await bucket.get(jobKey)).json();
+  assert.equal(job.batch,1);
+  assert.equal(job.target,0);
 });

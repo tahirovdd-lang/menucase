@@ -284,7 +284,7 @@ function validTranslation(value,limit,target,source) {
   return numbers(value)===numbers(source);
 }
 
-async function translateMenuFields(env,fields,existing={},targets=translationCodes) {
+async function translateMenuFields(env,fields,existing={},targets=translationCodes,options={}) {
   const result=Object.fromEntries(Object.keys(fields).map(field=>[field,{}]));
   const bucket=env.BUCKET;
   for(const target of targets) {
@@ -302,7 +302,7 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
     if(!jobs.length || typeof env.LOCAL_TRANSLATE!=='function') continue;
     for(let offset=0;offset<jobs.length;offset+=2) try {
       const batch=jobs.slice(offset,offset+2);
-      const values=await env.LOCAL_TRANSLATE(batch.map(job=>job.source),target);
+      const values=await env.LOCAL_TRANSLATE(batch.map(job=>job.source),target,options);
       if(!Array.isArray(values)) continue;
       for(const [index,job] of batch.entries()) {
         const value=typeof values[index]==='string'?values[index].trim():'';
@@ -321,28 +321,36 @@ function missingMenuTranslations(item) {
     (source?translationCodes.filter(code=>!translatedFieldUsable(existing[field]?.[code],limit,code,source,kind)).length:0),0);
 }
 
-async function repairMenuItem(env,slug,id,targets=translationCodes) {
+async function repairMenuItem(env,slug,id,targets=translationCodes,options={}) {
   const bucket=env.BUCKET;
   const key='item/'+slug+'/'+id;
   const stored=await bucket.get(key);
   if(!stored) return null;
   const item=await stored.json();
   const before=missingMenuTranslations(item);
-  if(!before) return {item,added:0,remaining:0};
+  const batchCount=1+Math.ceil((item.markers??[]).length/2);
+  if(!before) return {item,added:0,remaining:0,batchCount};
   const {fields,existing}=menuFields(item);
-  const translated=await translateMenuFields(env,fields,existing,targets);
+  let selected=fields;
+  if(Number.isInteger(options.batch)) {
+    // Commit names/descriptions for every language before translating photo markers.
+    const keys=options.batch===0?['descriptions','names']:
+      ['marker'+(options.batch-1)*2,'marker'+((options.batch-1)*2+1)];
+    selected=Object.fromEntries(keys.filter(key=>Object.hasOwn(fields,key)).map(key=>[key,fields[key]]));
+  }
+  const translated=await translateMenuFields(env,selected,existing,targets,options);
   const updated=mergeFields(item,translated);
   const remaining=missingMenuTranslations(updated);
-  if(remaining===before) return {item,added:0,remaining};
+  if(remaining===before) return {item,added:0,remaining,batchCount};
   const saved=await bucket.put(key,JSON.stringify(updated),{onlyIf:{etagMatches:stored.etag}});
-  return saved ? {item:updated,added:before-remaining,remaining} : {conflict:true};
+  return saved ? {item:updated,added:before-remaining,remaining,batchCount} : {conflict:true};
 }
 
 // A durable queue: saving the dish does not wait for CPU inference.
 async function queueMenuTranslation(bucket,slug,item) {
   if(!missingMenuTranslations(item)) return false;
-  const key='translation-job/'+slug+'/'+item.id+'/'+await hash(JSON.stringify(['v3',item.name,item.description ?? '',(item.markers??[]).map(marker=>marker.name)]));
-  await bucket.put(key,JSON.stringify({slug,id:item.id,version:3,attempt:0,next:0,target:0}),{onlyIf:{etagDoesNotMatch:'*'}});
+  const key='translation-job/'+slug+'/'+item.id+'/'+await hash(JSON.stringify(['v4',item.name,item.description ?? '',(item.markers??[]).map(marker=>marker.name)]));
+  await bucket.put(key,JSON.stringify({slug,id:item.id,version:4,attempt:0,next:0,target:0,batch:0}),{onlyIf:{etagDoesNotMatch:'*'}});
   return true;
 }
 
@@ -359,7 +367,7 @@ async function repairStoredContent(bucket,slug,item) {
 // Revisit old items once on this release, including untranslated descriptions and ingredient markers.
 async function migrateMenuContent(env) {
   const bucket=env.BUCKET;
-  const marker='translation-migration/menu-content-v4';
+  const marker='translation-migration/menu-content-v5';
   if(await bucket.get(marker)) return;
   for(const restaurant of await all(bucket,'restaurant/')) {
     if(!slugValid(restaurant.slug??'')) continue;
@@ -374,30 +382,43 @@ async function processTranslationJob(env) {
   if(typeof env.LOCAL_TRANSLATE!=='function' || env.TRANSLATOR_READY?.()===false || env.TRANSLATOR_BUSY?.()===true) return false;
   const bucket=env.BUCKET;
   let cursor;
+  const eligible=[];
   do {
     const page=await bucket.list({prefix:'translation-job/',cursor,limit:100});
     for(const {key} of page.objects) {
       const stored=await bucket.get(key);
       if(!stored) continue;
       const job=await stored.json();
-      if(job.version!==3) {await bucket.delete(key);return true;}
+      if(job.version!==4) {await bucket.delete(key);continue;}
       if(job.next>Date.now()) continue;
-      if(!slugValid(job.slug) || !idValid(job.id) || !await read(bucket,'restaurant/'+job.slug)) {
-        await bucket.delete(key);return true;
-      }
-      const target=translationCodes[job.target] ?? translationCodes[0];
-      const result=await repairMenuItem(env,job.slug,job.id,[target]);
-      if(!result || result.remaining===0) {await bucket.delete(key);return true;}
-      if(result.conflict) return true;
-      const nextTarget=(job.target+1)%translationCodes.length;
-      const attempt=nextTarget===0 ? job.attempt+1 : job.attempt;
-      if(attempt>=3) {await bucket.delete(key);return true;} // User can retry with the bulk button.
-      await bucket.put(key,JSON.stringify({...job,target:nextTarget,attempt,
-        next:nextTarget===0?Date.now()+300000:0}),{onlyIf:{etagMatches:stored.etag}});
-      return true;
+      eligible.push({key,stored,job});
     }
     cursor=page.truncated?page.cursor:undefined;
   } while(cursor);
+  // Names and descriptions of all dishes take priority over ingredient markers.
+  // For equally important tasks, finish the current language cycle first.
+  eligible.sort((a,b)=>(a.job.batch??0)-(b.job.batch??0) ||
+    (b.job.target??0)-(a.job.target??0) || (a.job.next??0)-(b.job.next??0));
+  for(const {key,stored,job} of eligible) {
+    if(!slugValid(job.slug) || !idValid(job.id) || !await read(bucket,'restaurant/'+job.slug)) {
+      await bucket.delete(key);return true;
+    }
+    const target=translationCodes[job.target]??translationCodes[0];
+    const result=await repairMenuItem(env,job.slug,job.id,[target],{batch:job.batch??0,background:true});
+    if(!result || result.remaining===0) {await bucket.delete(key);return true;}
+    if(result.conflict) return true;
+    const nextTarget=((job.target??0)+1)%translationCodes.length;
+    let batch=(job.batch??0)+(nextTarget===0?1:0);
+    let attempt=job.attempt??0;
+    let next=0;
+    if(batch>=result.batchCount) {
+      batch=0;attempt++;
+      next=Date.now()+300000;
+    }
+    if(attempt>=3) {await bucket.delete(key);return true;}
+    await bucket.put(key,JSON.stringify({...job,target:nextTarget,batch,attempt,next}),{onlyIf:{etagMatches:stored.etag}});
+    return true;
+  }
   return false;
 }
 

@@ -23,7 +23,11 @@ async function processTranslationQueue() {
       menuContentMigrated=true;
       console.log('MenuCase: translation queue initialized');
     }
-    if(translatorReady() && !translatorBusy()) await worker.processTranslationJob(env);
+    // Skip already-translated steps without waiting a full timer interval.
+    const tickStarted=Date.now();
+    for(let step=0;step<12 && translatorReady() && !translatorBusy();step++) {
+      if(!await worker.processTranslationJob(env) || Date.now()-tickStarted>1000) break;
+    }
   } catch(issue) {
     const reason=[issue.code||issue.name,issue.syscall].filter(Boolean).join(' ');
     if(reason!==lastQueueError || Date.now()-lastQueueErrorAt>=60000) {
