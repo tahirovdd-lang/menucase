@@ -1013,15 +1013,20 @@ async function manageMenu(venue,content) {
           result:await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:task.text})})
         })));
         const failures=new Set();
+        const reasons={};
         for(const {prefix,result} of results) {
           for(const [code,value] of Object.entries(result.descriptions)) {
             const input=fields.elements.namedItem(prefix+code);
             if(input) input.value=value;
           }
-          for(const code of result.failed ?? []) failures.add(code);
+          for(const code of result.failed ?? []) {
+            failures.add(code);
+            if(result.failureReasons?.[code]) reasons[code]=result.failureReasons[code];
+          }
         }
+        const reasonText=[...new Set(Object.values(reasons))].slice(0,3).join('; ');
         status.textContent=failures.size
-          ? 'Переводы заполнены частично. Не удалось: '+[...failures].join(', ')+'. Проверьте и сохраните.'
+          ? 'Переведено частично ('+(19-failures.size)+'/19). Не удалось: '+[...failures].join(', ')+'. Причина: '+(reasonText || 'Сервис не ответил')+'.'
           : 'Названия и описания переведены. Проверьте и сохраните блюдо.';
       } finally {
         translate.disabled=false;
