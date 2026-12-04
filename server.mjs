@@ -408,25 +408,44 @@ async function api(request, url, env, sections) {
   }
   const existingId=idValid(action ?? '');
   if (method==='POST' && action==='translate') {
-    const apiKey=String(env.GOOGLE_TRANSLATE_API_KEY ?? '').trim();
-    if (!apiKey) return error('Автоперевод не настроен: добавьте GOOGLE_TRANSLATE_API_KEY в BotHost.',503);
     const body=await request.json();
     const source=String(body.text ?? '').trim();
     if (!source || source.length>500) return error('Введите описание до 500 символов.');
     const codes=['uz','en','it','es','fr','de','pt','tr','kk','ky','tg','az','ar','zh','ja','ko','hi','uk','pl'];
     const descriptions={};
-    for (const target of codes) {
-      const response=await fetch('https://translation.googleapis.com/language/translate/v2?key='+encodeURIComponent(apiKey),{
-        method:'POST',headers:{'Content-Type':'application/json'},
-        body:JSON.stringify({q:source,source:'ru',target,format:'text'})
-      });
-      if (!response.ok) return error('Сервис перевода недоступен для '+target+' (HTTP '+response.status+').',502);
-      const result=await response.json();
-      const translated=result?.data?.translations?.[0]?.translatedText;
-      if (typeof translated!=='string' || !translated.trim()) return error('Не получен перевод на '+target+'.',502);
-      descriptions[target]=translated.replace(/&#(\\d+);/g,(_,number)=>String.fromCodePoint(Number(number))).replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>');
+    const failed=[];
+    const contact=String(env.TRANSLATION_CONTACT_EMAIL ?? '').trim();
+    const utf8=new TextEncoder();
+    // MyMemory limits each q to 500 UTF-8 bytes. Split on character boundaries.
+    const chunks=[];
+    let chunk='';
+    for (const char of source) {
+      if (utf8.encode(chunk+char).length>450) {if(chunk)chunks.push(chunk);chunk=char;}
+      else chunk+=char;
     }
-    return json({descriptions});
+    if(chunk)chunks.push(chunk);
+    for (const target of codes) {
+      try {
+        const parts=[];
+        for (const part of chunks) {
+          const url=new URL('https://api.mymemory.translated.net/get');
+          url.searchParams.set('q',part);
+          url.searchParams.set('langpair','ru|'+target);
+          if (contact) url.searchParams.set('de',contact);
+          const response=await fetch(url,{headers:{Accept:'application/json'}});
+          if (!response.ok) throw new Error('HTTP '+response.status);
+          const result=await response.json();
+          const translated=result?.responseData?.translatedText;
+          if (Number(result?.responseStatus)!==200 || typeof translated!=='string' || !translated.trim() ||
+              /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR/i.test(translated)) throw new Error('Нет перевода');
+          parts.push(translated.replace(/&#(\\d+);/g,(_,number)=>String.fromCodePoint(Number(number))).replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>'));
+        }
+        descriptions[target]=parts.join('');
+      } catch {
+        failed.push(target);
+      }
+    }
+    return json({descriptions,failed,provider:'MyMemory'});
   }
   if (method === 'POST' && (action === 'new' || existingId)) {
     if (Number(request.headers.get('Content-Length')) > 4400000) return error('Фото должно весить до 4 МБ.',413);
