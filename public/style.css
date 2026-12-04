@@ -219,3 +219,13 @@ form{display:grid;gap:12px;margin:1rem 0}label{display:grid;gap:.35rem;color:var
 .translation-fields summary{cursor:pointer;font-weight:650;color:#d5ee91;list-style-position:inside;padding:5px 0}
 .translation-fields[open] summary{margin-bottom:14px}
 .translation-fields > label{margin-top:10px}
+
+/* Restaurant dashboard: logo belongs beside the restaurant name, never in the corner. */
+.admin-mode.admin-venue-view > header .brand{display:none!important}
+.admin-mode.admin-venue-view .admin-restaurant-heading{display:grid;grid-template-columns:92px minmax(0,1fr);align-items:center;column-gap:20px}
+.admin-mode.admin-venue-view .admin-restaurant-heading .eyebrow{grid-column:1/-1}
+.admin-mode.admin-venue-view .admin-restaurant-heading .admin-restaurant-logo{display:block;grid-column:1;grid-row:2;width:92px;height:92px;max-width:unset;max-height:unset;object-fit:contain}
+.admin-mode.admin-venue-view .admin-restaurant-heading .admin-restaurant-logo[hidden]{display:none}
+.admin-mode.admin-venue-view .admin-restaurant-heading #admin-title{grid-column:2;grid-row:2;margin:0}
+.admin-mode.admin-venue-view .admin-restaurant-heading:has(.admin-restaurant-logo[hidden]) #admin-title{grid-column:1/-1}
+@media(max-width:600px){.admin-mode.admin-venue-view .admin-restaurant-heading{grid-template-columns:69px minmax(0,1fr);column-gap:12px}.admin-mode.admin-venue-view .admin-restaurant-heading .admin-restaurant-logo{width:69px;height:69px}}
