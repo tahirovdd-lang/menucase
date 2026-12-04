@@ -7,3 +7,6 @@ dist/
 .dev.vars
 .dev.vars.*
 !.dev.vars.example
+
+# Private database backups
+backups/
