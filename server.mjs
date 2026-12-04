@@ -158,7 +158,7 @@ async function registrationBot(request,env) {
   if (request.method!=='POST') return error('Действие не поддерживается.',405);
   const publicKey=env.REGISTRATION_BOT_PUBLIC_KEY?.trim();
   const chatId=env.TELEGRAM_ADMIN_CHAT_ID?.trim();
-  if (!publicKey || !chatId) return error('Бот уведомлений ещё не подключён.',503);
+  if (!publicKey) return error('Публичный ключ Telegram-бота не настроен.',503);
   const timestamp=request.headers.get('X-MenuCase-Time') ?? '';
   const signature=request.headers.get('X-MenuCase-Signature') ?? '';
   const length=Number(request.headers.get('Content-Length'));
@@ -173,6 +173,10 @@ async function registrationBot(request,env) {
   if (!valid) return error('Доступ запрещён.',403);
   const body=JSON.parse(raw);
   const bucket=env.BUCKET;
+
+  // The owner notification chat is optional for login; it is required only
+  // when delivering restaurant-registration notifications.
+  if (body.action!=='login' && !chatId) return error('Чат уведомлений ещё не подключён.',503);
 
   if (body.action==='login') {
     if (typeof body.id!=='string' || !/^[a-f0-9]{32}$/.test(body.id) || !telegramIdValid(body.telegramId)) {
