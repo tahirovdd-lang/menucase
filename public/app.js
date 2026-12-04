@@ -466,7 +466,7 @@ async function cabinet() {
     return;
   }
   const accountLabel=me.verifiedEmail || me.email || 'Telegram · '+me.telegramId;
-  account.append(element('span',accountLabel,'admin-muted'),button(t('signOut'),async()=>{
+  account.append(element('span',me.owner ? 'Системный администратор · '+accountLabel : 'Администратор ресторана · '+accountLabel,'admin-muted'),button(t('signOut'),async()=>{
     await request('/api/logout',{method:'POST'});
     location.assign(cabinetUrl());
   },'quiet'));
@@ -482,6 +482,15 @@ async function cabinet() {
   $('#admin-title').textContent=me.owner ? 'Управление ресторанами' : 'Рестораны';
   const venues=element('section','','admin-card');
   venues.append(element('h2',me.owner ? 'Все рестораны' : 'Ваши рестораны'));
+  if (me.owner) {
+    const activeCount=me.restaurants.filter(entry=>entry.enabled!==false).length;
+    const administrators=new Set(me.restaurants.flatMap(entry=>Array.isArray(entry.admins)?entry.admins:[]));
+    const overview=element('div','','admin-toolbar');
+    overview.append(element('span','Всего ресторанов: '+me.restaurants.length,'admin-muted'),
+      element('span','Активных меню: '+activeCount,'admin-muted'),
+      element('span','Администраторов ресторанов: '+administrators.size,'admin-muted'));
+    venues.append(overview);
+  }
   if (!me.restaurants.length) venues.append(element('p',me.owner?'Создайте первый ресторан.':'Этому адресу пока не выдан доступ к ресторану.','admin-muted'));
   const venueRows=element('div');
   const search=element('input');
@@ -550,6 +559,7 @@ async function cabinet() {
       actions.append(toggle);
     }
     actions.append(link('Оплаты',cabinetUrl(entry,'billing')));
+    if (me.owner) actions.append(link('Администраторы',cabinetUrl(entry,'access')));
     actions.append(link('Открыть кабинет',cabinetUrl(entry)));
     const line=row(summary,actions);
     line.classList.add('venue-row');
@@ -772,6 +782,7 @@ async function showBilling(venue,content) {
 
 function showAccess(venue,content) {
   content.replaceChildren(element('h2','Доступ администраторов'));
+  content.append(element('p',me.owner ? 'Назначенные администраторы могут менять блюда, цены, фотографии и оформление только этого ресторана. Назначать других администраторов и управлять всеми ресторанами может только системный администратор.' : 'Вы можете редактировать меню и оформление только своего ресторана. Выдача прав доступна системному администратору.','admin-muted'));
   if (!me.owner) {
     content.append(element('p','Доступом управляет владелец платформы.','admin-muted'));
     return;
@@ -788,7 +799,9 @@ function showAccess(venue,content) {
     const messages={sent:'Уведомление отправлено.',sending:'Уведомление отправляется.',queued:'Уведомление ожидает отправки ботом.',pending:'Бот уведомлений ещё не подключён.'};
     status.textContent=messages[result.status];
   },'quiet'));
-  for (const email of venue.admins) content.append(row(element('span',email),button('Отозвать',async()=>{
+  const assignedAdmins=Array.isArray(venue.admins)?venue.admins:[];
+  if (!assignedAdmins.length) content.append(element('p','Администраторы ресторана ещё не назначены.','admin-muted'));
+  for (const email of assignedAdmins) content.append(row(element('span',email),button('Отозвать',async()=>{
     if (!confirm('Отозвать доступ у '+email+'?')) return;
     await admin('revoke',{slug:venue.slug,email});
     venue.admins=venue.admins.filter(value=>value!==email);
