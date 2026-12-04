@@ -45,7 +45,7 @@ function cookie(url, name, value, age) {
   return name+'='+value+'; Path=/; HttpOnly; SameSite=Lax; Max-Age='+age+(url.protocol === 'https:' ? '; Secure' : '');
 }
 
-const ownerAddress = env => (env.SITES_OWNER_EMAIL || env.OWNER_GMAIL)?.trim().toLowerCase();
+const ownerAddress = env => gmail(env.OWNER_GMAIL);
 const googleConfigured = env => Boolean(env.GOOGLE_CLIENT_ID && env.GOOGLE_CLIENT_SECRET);
 
 async function google(request, url, env) {
@@ -270,17 +270,18 @@ async function api(request, url, env, sections) {
   const telegramId=telegramIdValid(active?.telegramId) ? active.telegramId : '';
   const identity=telegramId ? 'telegram:'+telegramId : email;
   const owner=Boolean(
-    (email && active.address===ownerAddress(env)) ||
+    (email && email===ownerAddress(env) && active.address?.trim().toLowerCase()===ownerAddress(env)) ||
     (telegramId && telegramId===env.OWNER_TELEGRAM_ID?.trim())
   );
+  const canManageVenue = venue => Boolean(venue && (owner || (Array.isArray(venue.admins) && venue.admins.includes(identity))));
   if (route === 'logout' && method === 'POST') {
     if (session) await bucket.delete(await sessionKey(token));
     return new Response('{}',{headers:{'Set-Cookie':cookie(url,'menu_session','',0),'Content-Type':'application/json'}});
   }
   if (route === 'me' && method === 'GET') {
     const signed = Boolean(identity);
-    const restaurants = signed ? (await all(bucket,'restaurant/')).filter(r=>owner || r.admins.includes(identity)) : [];
-    return json({email,verifiedEmail:email ? (active.address || email) : '',telegramId,telegramConfigured:telegramLoginConfigured(env),owner,configured:googleConfigured(env),restaurants:restaurants.map(r=>owner?r:{name:r.name,slug:r.slug,enabled:r.enabled!==false})});
+    const restaurants = signed ? (await all(bucket,'restaurant/')).filter(canManageVenue) : [];
+    return json({email,verifiedEmail:email ? (active.address || email) : '',telegramId,telegramConfigured:telegramLoginConfigured(env),owner,role:owner?'system_admin':signed?'restaurant_admin':'guest',configured:googleConfigured(env),restaurants:restaurants.map(r=>owner?r:{name:r.name,slug:r.slug,enabled:r.enabled!==false})});
   }
   if (!identity) return error('Войдите через Google или Telegram.',401);
   if (route==='register' && method==='POST') {
@@ -305,7 +306,7 @@ async function api(request, url, env, sections) {
   if (route==='billing' && validVenue) {
     if (!owner && method!=='GET') return error('Отмечать оплату может только системный администратор.',403);
     const venue=await read(bucket,'restaurant/'+slug);
-    if (!owner && !venue?.admins.includes(identity)) return error('Нет доступа к этому ресторану.',403);
+    if (!canManageVenue(venue)) return error('Нет доступа к этому ресторану.',403);
     if (!venue) return error('Ресторан не найден.',404);
     return billing(request,bucket,slug,action);
   }
@@ -347,13 +348,14 @@ async function api(request, url, env, sections) {
     const current = await bucket.get(key);
     if (!current) return error('Ресторан не найден.',404);
     const record = await current.json();
-    record.admins = body.action === 'grant' ? [...new Set([...record.admins,admin])] : record.admins.filter(entry=>entry!==admin);
+    const currentAdmins=Array.isArray(record.admins) ? record.admins : [];
+    record.admins = body.action === 'grant' ? [...new Set([...currentAdmins,admin])] : currentAdmins.filter(entry=>entry!==admin);
     const updated = await bucket.put(key,JSON.stringify(record),{onlyIf:{etagMatches:current.etag}});
     return updated ? json({ok:true}) : error('Доступы уже изменились. Повторите действие.',409);
   }
   if (route !== 'manage' || !validVenue) return error('Страница не найдена.',404);
   const venue = await read(bucket,'restaurant/'+slug);
-  if (!venue || (!owner && !venue.admins.includes(identity))) return error('Нет доступа к этому ресторану.',403);
+  if (!canManageVenue(venue)) return error('Нет доступа к этому ресторану.',403);
   if (method==='GET' && (action==='logo' || action==='photo' && idValid(id ?? ''))) {
     const asset=await bucket.get(action==='logo' ? 'logo/'+slug : 'photo/'+slug+'/'+id);
     return asset ? new Response(asset.body,{headers:{'Content-Type':asset.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}) : error('Изображение не найдено.',404);
