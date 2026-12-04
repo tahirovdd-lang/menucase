@@ -60,8 +60,17 @@ function link(label,url) {
 }
 async function request(path, options) {
   const response = await fetch(path,options);
-  const data = await response.json();
-  if (!response.ok) throw new Error(data.error || 'Запрос не выполнен.');
+  const contentType=response.headers.get('content-type') || '';
+  const body=await response.text();
+  let data;
+  if (contentType.toLowerCase().includes('application/json')) {
+    try { data=JSON.parse(body); }
+    catch { throw new Error('Сервер вернул повреждённый JSON (HTTP '+response.status+'). Повторите запрос или проверьте консоль BotHost.'); }
+  } else {
+    const preview=body.replace(/<[^>]*>/g,' ').replace(/\s+/g,' ').trim().slice(0,120);
+    throw new Error('Сервер вернул не JSON (HTTP '+response.status+'). '+(preview || 'Проверьте консоль BotHost.'));
+  }
+  if (!response.ok) throw new Error(data?.error || 'Запрос не выполнен (HTTP '+response.status+').');
   return data;
 }
 async function attempt(run) {
