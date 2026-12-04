@@ -455,6 +455,14 @@ async function api(request, url, env, sections) {
     const form = await request.formData();
     const name = String(form.get('name') ?? '').trim();
     const description = String(form.get('description') ?? '').trim();
+    const names={};
+    let parsedNames;
+    try {parsedNames=JSON.parse(String(form.get('names') ?? '{}'));} catch {return error('Проверьте переводы названий.');}
+    if (!parsedNames || typeof parsedNames!=='object' || Array.isArray(parsedNames)) return error('Проверьте переводы названий.');
+    for (const [code,value] of Object.entries(parsedNames)) {
+      if (!/^[a-z]{2}$/.test(code) || typeof value!=='string' || value.length>100) return error('Проверьте переводы названий.');
+      names[code]=value.trim();
+    }
     const descriptions={};
     for (const code of Object.keys(JSON.parse(String(form.get('descriptions') ?? '{}')))) {
       const value=JSON.parse(String(form.get('descriptions') ?? '{}'))[code];
@@ -502,7 +510,7 @@ async function api(request, url, env, sections) {
       photoId = crypto.randomUUID();
       await bucket.put('photo/'+slug+'/'+photoId,file.stream(),{httpMetadata:{contentType:type}});
     }
-    const item = {id:itemId,name,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')};
+    const item = {id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')};
     if (Object.keys(nutrition).length) item.nutrition=nutrition;
     if (section) item.section=section;
     try {
