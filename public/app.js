@@ -41,6 +41,7 @@ let index = 0;
 let me;
 let restaurant;
 let categoryPhotos={};
+const dishName=item=>item?.names?.[languageCode]?.trim() || item?.name || '';
 const dishDescription=item=>item?.descriptions?.[languageCode]?.trim() || item?.description || '';
 
 function element(tag,text,className) {
@@ -152,9 +153,9 @@ function draw() {
   $('#rail').replaceChildren(...visible.map(item=>{
     const card = link('',menuUrl+'/dish/'+item.id);
     card.className='card';
-    card.setAttribute('aria-label',t('open')+' '+item.name);
+    card.setAttribute('aria-label',t('open')+' '+dishName(item));
     const visual=element('div','','card-visual');
-    visual.append(element('span',item.name));
+    visual.append(element('span',dishName(item)));
     if (item.photo) {
       const image = element('img');
       image.alt = '';
@@ -318,11 +319,11 @@ function showDish(item) {
     main.replaceChildren(page);
     return;
   }
-  document.title=item.name+' · На столе';
+  document.title=dishName(item)+' · На столе';
   const layout=element('div','','dish-layout');
   const copy=element('div','','dish-copy');
   const categoryName=sectionName(item.section) ?? t(item.category);
-  copy.append(element('p',categoryName,'eyebrow'),element('h1',item.name));
+  copy.append(element('p',categoryName,'eyebrow'),element('h1',dishName(item)));
   if (dishDescription(item)) copy.append(element('p',dishDescription(item)));
   copy.append(element('span',item.price,'price'));
   const nutrition=dishNutrition(item.nutrition);
@@ -340,7 +341,7 @@ function showDish(item) {
     const crop=element('div','','dish-photo');
     const photo=element('img');
     photo.src=item.photo;
-    photo.alt=item.name;
+    photo.alt=dishName(item);
     crop.append(photo);
     frame.append(crop);
     addTilt(frame);
@@ -971,7 +972,8 @@ async function manageMenu(venue,content) {
     select.addEventListener('change',updateSectionField);
     const photoField=field('Фото · JPG, PNG или WebP до 4 МБ','photo',{type:'file',required:false});
     const fields=form('Сохранить',[
-      field('Название','name',{value:entry?.name,maxlength:100}),
+      field('Название · русский','name',{value:entry?.name,maxlength:100}),
+      ...Object.entries(languages).filter(([code])=>code!=='ru').map(([code,lang])=>field('Название · '+lang.name,'name-'+code,{value:entry?.names?.[code],maxlength:100,required:false})),
       categoryField,
       sectionField,
       field('Цена','price',{value:entry?.price,maxlength:32,placeholder:'45 000 сум'}),
@@ -984,6 +986,9 @@ async function manageMenu(venue,content) {
       const descriptions={};
       for (const code of Object.keys(languages)) if (code!=='ru') descriptions[code]=String(data.get('description-'+code) ?? '');
       data.set('descriptions',JSON.stringify(descriptions));
+      const names={};
+      for (const code of Object.keys(languages)) if (code!=='ru') names[code]=String(data.get('name-'+code) ?? '');
+      data.set('names',JSON.stringify(names));
       const result=await request(endpoint+'/'+(entry?.id ?? 'new'),{method:'POST',body:data});
       const item=prepareEntry(result.item);
       entries=entry ? entries.map(current=>current.id===item.id ? item : current) : [...entries,item];
@@ -994,21 +999,33 @@ async function manageMenu(venue,content) {
       add.focus();
       status.textContent='Позиция сохранена.';
     });
-    const translate=button('Перевести описание на все языки',async()=>{
-      const source=fields.elements.namedItem('description')?.value?.trim();
-      if (!source) throw new Error('Сначала заполните основное описание на русском.');
+    const translate=button('Перевести название и описание на все языки',async()=>{
+      const name=fields.elements.namedItem('name')?.value?.trim();
+      const description=fields.elements.namedItem('description')?.value?.trim();
+      if (!name) throw new Error('Сначала заполните название блюда на русском.');
       translate.disabled=true;
       translate.textContent='Переводим…';
       try {
-        const result=await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:source})});
-        for (const [code,value] of Object.entries(result.descriptions)) {
-          const input=fields.elements.namedItem('description-'+code);
-          if (input) input.value=value;
+        const tasks=[{text:name,prefix:'name-'}];
+        if(description) tasks.push({text:description,prefix:'description-'});
+        const results=await Promise.all(tasks.map(async task=>({
+          ...task,
+          result:await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:task.text})})
+        })));
+        const failures=new Set();
+        for(const {prefix,result} of results) {
+          for(const [code,value] of Object.entries(result.descriptions)) {
+            const input=fields.elements.namedItem(prefix+code);
+            if(input) input.value=value;
+          }
+          for(const code of result.failed ?? []) failures.add(code);
         }
-        status.textContent=result.failed?.length ? 'Переведено: '+Object.keys(result.descriptions).length+' из 19. Не удалось: '+result.failed.join(', ')+'. Проверьте переводы и сохраните.' : 'Переводы заполнены. Проверьте текст и нажмите «Сохранить».';
+        status.textContent=failures.size
+          ? 'Переводы заполнены частично. Не удалось: '+[...failures].join(', ')+'. Проверьте и сохраните.'
+          : 'Названия и описания переведены. Проверьте и сохраните блюдо.';
       } finally {
         translate.disabled=false;
-        translate.textContent='Перевести описание на все языки';
+        translate.textContent='Перевести название и описание на все языки';
       }
     });
     editor.replaceChildren(element('h3',entry?'Редактирование позиции':'Новая позиция'),translate,fields,button('Отмена',()=>{
