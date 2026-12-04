@@ -327,6 +327,27 @@ async function api(request, url, env, sections) {
     const body = await request.json();
     const key = 'restaurant/'+body.slug;
     if (!slugValid(body.slug ?? '')) return error('Адрес ресторана должен содержать латинские буквы, цифры и дефисы.');
+    if (body.action==='delete') {
+      const current=await bucket.get(key);
+      if (!current) return error('Ресторан не найден.',404);
+      const venue=await current.json();
+      if (body.confirmName!==venue.name || body.confirmSlug!==venue.slug)
+        return error('Для удаления подтвердите точное название и адрес ресторана.',400);
+      // Delete associated content first; leave restaurant record if cleanup fails,
+      // so an interrupted operation can be retried by the system administrator.
+      for (const prefix of ['item/'+body.slug+'/','photo/'+body.slug+'/','category-photo/'+body.slug+'/','billing/'+body.slug+'/']) {
+        let cursor;
+        do {
+          const page=await bucket.list({prefix,limit:1000,cursor});
+          for(const object of page.objects) await bucket.delete(object.key);
+          cursor=page.truncated ? page.cursor : undefined;
+        } while(cursor);
+      }
+      for(const objectKey of ['logo/'+body.slug,noticeKey(body.slug)])
+        await bucket.delete(objectKey);
+      await bucket.delete(key);
+      return json({ok:true});
+    }
     if (body.action==='status' || body.action==='notify') {
       const current=await bucket.get(key);
       if (!current) return error('Ресторан не найден.',404);
