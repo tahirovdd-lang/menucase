@@ -425,30 +425,32 @@ async function api(request, url, env, sections) {
       else chunk+=char;
     }
     if(chunk)chunks.push(chunk);
-    // Translate in small concurrent batches: sequential requests for 19 languages can
-    // exceed BotHost's reverse-proxy timeout and appear as a broken button.
+    // A shared upstream quota must not trigger 19 more rejected requests.
+    let rateLimited=false;
     const translateOne=async target=>{
+      if(rateLimited){failed.push(target);failureReasons[target]='Лимит MyMemory (HTTP 429)';return;}
       try {
         const parts=[];
-        for (const part of chunks) {
+        for(const part of chunks){
           const url=new URL('https://api.mymemory.translated.net/get');
           url.searchParams.set('q',part);
           url.searchParams.set('langpair','ru|'+target);
-          if (contact) url.searchParams.set('de',contact);
-          const response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(9000)});
-          if (!response.ok) throw new Error('HTTP '+response.status);
+          if(contact) url.searchParams.set('de',contact);
+          const response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(8000)});
+          if(response.status===429){rateLimited=true;throw new Error('Лимит MyMemory (HTTP 429)');}
+          if(!response.ok) throw new Error('HTTP '+response.status);
           const result=await response.json();
           const translated=result?.responseData?.translatedText;
-          if (Number(result?.responseStatus)!==200 || typeof translated!=='string' || !translated.trim() ||
-              /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR|QUOTA EXCEEDED/i.test(translated)) throw new Error(String(result?.responseDetails || translated || 'Нет перевода').slice(0,150));
+          if(Number(result?.responseStatus)===429){rateLimited=true;throw new Error('Лимит MyMemory (HTTP 429)');}
+          if(Number(result?.responseStatus)!==200 || typeof translated!=='string' || !translated.trim() ||
+            /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR|QUOTA EXCEEDED/i.test(translated))
+            throw new Error(String(result?.responseDetails || translated || 'Нет перевода').slice(0,150));
           parts.push(translated.replace(/&#(\\d+);/g,(_,number)=>String.fromCodePoint(Number(number))).replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>'));
         }
         descriptions[target]=parts.join('');
-      } catch (issue) {failed.push(target);failureReasons[target]=issue?.name==='TimeoutError'?'Время ожидания истекло':String(issue?.message || issue).slice(0,150);}
+      }catch(issue){failed.push(target);failureReasons[target]=issue?.name==='TimeoutError'?'Время ожидания истекло':String(issue?.message || issue).slice(0,150);}
     };
-    for(let offset=0;offset<codes.length;offset+=5) {
-      await Promise.all(codes.slice(offset,offset+5).map(translateOne));
-    }
+    for(const target of codes) await translateOne(target);
     return json({descriptions,failed,failureReasons,provider:'MyMemory'});
   }
   if (method === 'POST' && (action === 'new' || existingId)) {
