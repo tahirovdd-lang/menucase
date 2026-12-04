@@ -995,7 +995,7 @@ async function manageMenu(venue,content) {
           const input=fields.elements.namedItem('description-'+code);
           if (input) input.value=value;
         }
-        status.textContent='Переводы заполнены. Нажмите «Сохранить», чтобы опубликовать их.';
+        status.textContent=result.failed?.length ? 'Переведено: '+Object.keys(result.descriptions).length+' из 19. Не удалось: '+result.failed.join(', ')+'. Проверьте переводы и сохраните.' : 'Переводы заполнены. Проверьте текст и нажмите «Сохранить».';
       } finally {
         translate.disabled=false;
         translate.textContent='Перевести описание на все языки';
