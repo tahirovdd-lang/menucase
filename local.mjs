@@ -51,8 +51,15 @@ const port=Number(process.env.PORT ?? process.env.MENU_PORT ?? 4173);
 const origin='http://127.0.0.1:'+port;
 createServer(async (incoming,outgoing)=>{
   try {
-    const url=new URL(incoming.url,origin);
-    if (url.origin!==origin) {outgoing.writeHead(400).end();return;}
+    // BotHost terminates HTTPS at Traefik and forwards HTTP to this container.
+    // Reconstruct the public origin so the API's same-origin CSRF check and
+    // Secure session cookies match what the browser actually uses.
+    const forwardedProto=String(incoming.headers['x-forwarded-proto'] ?? '').split(',')[0].trim();
+    const publicHost=String(incoming.headers.host ?? '').trim();
+    const isProxyHttps=forwardedProto==='https' && /^[a-z0-9.-]+(?::[0-9]{1,5})?$/i.test(publicHost);
+    const requestOrigin=isProxyHttps ? 'https://'+publicHost : origin;
+    const url=new URL(incoming.url,requestOrigin);
+    if (url.origin!==requestOrigin) {outgoing.writeHead(400).end();return;}
     const init={method:incoming.method,headers:incoming.headers};
     if (!['GET','HEAD'].includes(incoming.method)) {
       init.body=Readable.toWeb(incoming);
