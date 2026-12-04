@@ -1028,7 +1028,7 @@ async function manageMenu(venue,content) {
       closeEditor();
       drawEntries();
       add.focus();
-      status.textContent=result.translationQueued?'Позиция сохранена. Перевод выполняется автоматически.':'Позиция сохранена.';
+      status.textContent=(result.translationQueued||result.translationPending)?'Позиция сохранена. Перевод выполняется автоматически.':'Позиция сохранена.';
     });
     const translate=button('Перевести название и описание на все языки',async()=>{
       const name=fields.elements.namedItem('name')?.value?.trim();

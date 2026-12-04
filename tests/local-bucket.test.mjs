@@ -3,6 +3,8 @@ import assert from 'node:assert/strict';
 import {mkdtemp,readdir,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {sectionCategories} from '../public/languages.js';
 import {createLocalBucket} from '../local-bucket.mjs';
 import {app} from '../server.mjs';
 
@@ -61,7 +63,7 @@ test('real filesystem: existing restaurant migration persists queue and repairs 
   const env={BUCKET:bucket,TRANSLATOR_READY:()=>true,LOCAL_TRANSLATE:async(texts,target)=>texts.map(text=>translations[target][text===original?0:1])};
   await worker.migrateMenuContent(env);
   assert.equal((await bucket.list({prefix:'translation-job/'})).objects.length,1);
-  assert.ok(await bucket.get('translation-migration/menu-content-v5'));
+  assert.ok(await bucket.get('translation-migration/menu-content-v6'));
   for(let i=0;i<12;i++) assert.equal(await worker.processTranslationJob(env),true);
   const saved=await (await bucket.get(key)).json();
   for(const [code,values] of Object.entries(translations)) {
@@ -106,4 +108,47 @@ test('all languages get descriptions first; one failing language and ingredient 
   const job=await (await bucket.get(jobKey)).json();
   assert.equal(job.batch,1);
   assert.equal(job.target,0);
+});
+
+test('new drink saves are queued before old menu work; missing job is restored after a transient failure',async t=>{
+  const directory=await mkdtemp(join(tmpdir(),'menucase-new-item-'));
+  t.after(()=>rm(directory,{recursive:true,force:true}));
+  const bucket=await createLocalBucket(directory);
+  const slug='the-mohon',oldId='00000000-0000-4000-8000-000000000003';
+  const token='a'.repeat(64);
+  await bucket.put('restaurant/'+slug,JSON.stringify({slug,name:'Restaurant',admins:['telegram:12345']}));
+  await bucket.put('session/'+createHash('sha256').update(token).digest('hex'),JSON.stringify({telegramId:'12345',expires:Date.now()+60000}));
+  await bucket.put('item/'+slug+'/'+oldId,JSON.stringify({id:oldId,name:'Шакароб',description:'Старое описание',category:'food',created:1}));
+  const worker=app({},sectionCategories);
+  const seen=[];
+  const translations={uz:'Yangi sharbat',en:'Fresh juice',tg:'Шарбати тару тоза',tr:'Taze meyve suyu',zh:'鲜榨果汁',es:'Zumo fresco'};
+  const env={BUCKET:bucket,TRANSLATOR_READY:()=>true,LOCAL_TRANSLATE:async(texts,target)=>{seen.push(...texts);return texts.map(()=>translations[target]);}};
+  await worker.migrateMenuContent(env);
+  const save=async(name,description,section='juices')=>{
+    const form=new FormData();
+    for(const [key,value] of Object.entries({name,description,category:'drinks',section,price:'25000',names:'{}',descriptions:'{}',markers:'[]'})) form.set(key,value);
+    return worker.fetch(new Request('https://menu.test/api/manage/'+slug+'/new',{method:'POST',headers:{Origin:'https://menu.test',Cookie:'menu_session='+token},body:form}),env);
+  };
+  const description='Свежевыжатый сок из спелых сочных апельсинов с ярким цитрусовым ароматом.';
+  const response=await save('Апельсиновый фреш',description);
+  assert.equal(response.status,201);
+  const created=await response.json();
+  assert.equal(created.translationQueued,true);
+  assert.equal(created.translationPending,true);
+  for(let i=0;i<6;i++) await worker.processTranslationJob(env);
+  const item=await (await bucket.get('item/'+slug+'/'+created.item.id)).json();
+  assert.equal(Object.keys(item.descriptions).length,6);
+  assert.ok(seen.includes(description));
+  assert.ok(!seen.includes('Старое описание'));
+  assert.equal(item.section,'juices');
+  assert.equal(item.price,'25000');
+  // Simulate a failed queue write after an otherwise successful save.
+  const realPut=bucket.put.bind(bucket);
+  bucket.put=async(key,...args)=>{if(key.startsWith('translation-job/')) throw Object.assign(new Error('temporary test error'),{code:'EIO'});return realPut(key,...args);};
+  const failed=await (await save('Яблочный фреш','Свежевыжатый яблочный сок с фруктовым ароматом.')).json();
+  assert.equal(failed.translationQueued,false);
+  assert.equal(failed.translationPending,true);
+  bucket.put=realPut;
+  await worker.reconcileMenuTranslations(env);
+  assert.ok((await bucket.list({prefix:'translation-job/'+slug+'/'+failed.item.id+'/'})).objects.length===1);
 });

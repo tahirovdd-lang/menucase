@@ -11,6 +11,7 @@ const bucket=await createLocalBucket(directory);
 
 const env={...process.env,BUCKET:bucket,LOCAL_TRANSLATE:localTranslate,TRANSLATOR_READY:translatorReady,TRANSLATOR_BUSY:translatorBusy};
 let menuContentMigrated=false;
+let nextTranslationReconcile=0;
 let translationTimer;
 let queueStopped=false;
 let lastQueueError="";
@@ -23,6 +24,12 @@ async function processTranslationQueue() {
       await worker.migrateMenuContent(env);
       menuContentMigrated=true;
       console.log('MenuCase: translation queue initialized');
+      nextTranslationReconcile=Date.now()+120000;
+    }
+    // Repair missing jobs after a transient disk error or interrupted save.
+    if(Date.now()>=nextTranslationReconcile) {
+      await worker.reconcileMenuTranslations(env);
+      nextTranslationReconcile=Date.now()+120000;
     }
     // Skip already-translated steps without waiting a full timer interval.
     const tickStarted=Date.now();

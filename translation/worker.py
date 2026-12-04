@@ -64,6 +64,18 @@ class Translator:
             C.llama_sampler_free(sampler)
 
     def translate(self, text, target):
+        # Long descriptions can lose markers or be truncated. Translate every
+        # complete sentence separately and publish only if all sentences return.
+        parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])|[\r\n]+", text) if part.strip()]
+        values = []
+        for part in parts:
+            value = self.translate_part(part, target)
+            if not value:
+                return ""
+            values.append(value)
+        return " ".join(values)
+
+    def translate_part(self, text, target):
         # A translation-specific model, with deterministic protection for known ingredients.
         if re.search(r"<2[a-z]+>", text, re.I):
             return ""

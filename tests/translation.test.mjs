@@ -249,3 +249,25 @@ test('drink and alcohol subcategories are localized and saved without modifying 
   assert.equal(items.find(x=>x.id===id).name,'Шакароб');
   assert.equal(items.find(x=>x.id===id).photoId,'photo-test');
 });
+
+test('reviewed fresh-juice description and previously incorrect marker/title are repaired in all languages',async()=>{
+  const f=fixture(sectionCategories);
+  await f.initialized;
+  f.setReady(false);
+  const description='Свежевыжатый сок из спелых сочных апельсинов с ярким цитрусовым ароматом и приятным кисло-сладким вкусом. Без добавления сахара и воды';
+  const key='item/'+slug+'/'+id;
+  const original=await (await f.bucket.get(key)).json();
+  await f.put(key,{...original,name:'Апельсиновый фреш 250ml',category:'drinks',section:'juices',description,
+    names:{en:'Orange fresh 250ml',tr:'250 ml.',tg:'250 мл.',es:'Fresa de naranja 250ml',zh:'橙色清新 250ml'},
+    descriptions:{},markers:[{name:'апельсин',x:58,y:70,names:{uz:'mandarin',tr:'turuncu',tg:'норанҷӣcolor'}}]});
+  await f.worker.migrateMenuContent(f.env);
+  const saved=await (await f.bucket.get(key)).json();
+  assert.equal(saved.names.en,'Fresh orange juice 250ml');
+  assert.equal(saved.names.zh,'鲜榨橙汁 250ml');
+  assert.equal(saved.markers[0].names.tr,'Portakal');
+  assert.equal(saved.markers[0].x,58);
+  for(const code of codes) assert.ok(saved.names[code] && saved.descriptions[code] && saved.markers[0].names[code]);
+  assert.equal(saved.description,description);
+  assert.equal(saved.photoId,original.photoId);
+  assert.equal(saved.price,original.price);
+});

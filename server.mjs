@@ -86,7 +86,7 @@ async function photoInfo(file) {
 
 
 const translationCodes=['uz','en','tg','tr','zh','es'];
-const translationVersion='madlad400-3b-q2-menu-glossary-v3';
+const translationVersion='madlad400-3b-q2-menu-glossary-v4';
 // Reviewed dish names are available immediately, even while local inference is unavailable.
 // Exact matches only: do not guess ingredients or replace manually translated names.
 const dishNames=new Map(Object.entries({
@@ -127,11 +127,26 @@ const dishNames=new Map(Object.entries({
   'кофе':['Qahva','Coffee','Қаҳва','Kahve','咖啡','Café'],
   'вода':['Suv','Water','Об','Su','水','Agua'],
   'лимонад':['Limonad','Lemonade','Лимонад','Limonata','柠檬水','Limonada'],
+  'апельсиновый фреш':['Yangi siqilgan apelsin sharbati','Fresh orange juice','Афшураи навфишурдаи афлесун','Taze sıkılmış portakal suyu','鲜榨橙汁','Zumo de naranja recién exprimido'],
+  'яблочный фреш':['Yangi siqilgan olma sharbati','Fresh apple juice','Афшураи навфишурдаи себ','Taze sıkılmış elma suyu','鲜榨苹果汁','Zumo de manzana recién exprimido'],
+  'морковный фреш':['Yangi siqilgan sabzi sharbati','Fresh carrot juice','Афшураи навфишурдаи сабзӣ','Taze sıkılmış havuç suyu','鲜榨胡萝卜汁','Zumo de zanahoria recién exprimido'],
+  'гранатовый фреш':['Yangi siqilgan anor sharbati','Fresh pomegranate juice','Афшураи навфишурдаи анор','Taze sıkılmış nar suyu','鲜榨石榴汁','Zumo de granada recién exprimido'],
+  'sarbast':['Sarbast','Sarbast','Сарбаст','Sarbast','萨尔巴斯特','Sarbast'],
+  'sarbast original':['Sarbast Original','Sarbast Original','Сарбаст Оригинал','Sarbast Original','萨尔巴斯特原味','Sarbast Original'],
+  'chivas regal 12 years':['Chivas Regal 12 yil','Chivas Regal 12 years','Чивас Ригал 12 сол','Chivas Regal 12 yıl','芝华士12年','Chivas Regal 12 años'],
   'мороженое':['Muzqaymoq','Ice cream','Яхмос','Dondurma','冰淇淋','Helado']
 }));
 const normalizeName=text=>String(text??'').normalize('NFC').trim().toLowerCase().replace(/ё/g,'е').replace(/[‐‑–—]/g,'-').replace(/\s+/g,' ');
 function knownName(source,target) {
-  return dishNames.get(normalizeName(source))?.[translationCodes.indexOf(target)] ?? '';
+  const normalized=normalizeName(source);
+  const index=translationCodes.indexOf(target);
+  const exact=dishNames.get(normalized)?.[index];
+  if(exact) return exact;
+  const match=normalized.match(/^(.+?)\s+(\d+(?:[.,]\d+)?\s*(?:ml|мл|l|л|g|г|kg|кг))$/u);
+  if(!match) return '';
+  const base=dishNames.get(match[1])?.[index];
+  return base?base+' '+match[2]:'';
+
 }
 function usableName(value,target,source) {
   return validTranslation(value,100,target,source) &&
@@ -207,14 +222,76 @@ for(const [aliases,values] of [
   ['пекинская капуста|пекинской капусты',['Pekin karami','Chinese cabbage','Карами пекинӣ','Çin lahanası','大白菜','Col china']],
   ['фасоль|фасоли',['Loviya','Beans','Лӯбиё','Fasulye','豆类','Frijoles']],
   ['нут|нута',['Noʻxat','Chickpeas','Нахӯд','Nohut','鹰嘴豆','Garbanzos']],
+  ['апельсин|апельсины|апельсинов',['Apelsin','Orange','Афлесун','Portakal','橙子','Naranja']],
+  ['яблоко|яблоки|яблок',['Olma','Apple','Себ','Elma','苹果','Manzana']],
+  ['гранат|гранаты|гранатов',['Anor','Pomegranate','Анор','Nar','石榴','Granada']],
   ['мед|меда',['Asal','Honey','Асал','Bal','蜂蜜','Miel']]
 ]) for(const alias of aliases.split('|')) ingredients.set(alias,values);
+// Reviewed full-text translation memory. Exact source matches only; this also
+// works when inference rejects a long description. The original remains intact.
+const descriptionMemory=new Map([
+  ['Свежевыжатый сок из спелых сочных апельсинов с ярким цитрусовым ароматом и приятным кисло-сладким вкусом. Без добавления сахара и воды',[
+    'Pishgan, sersuv apelsinlardan yangi siqilgan, yorqin sitrus iforiga va yoqimli nordon-shirin taʼmga ega sharbat. Shakar va suv qoʻshilmagan.',
+    'Freshly squeezed juice from ripe, juicy oranges, with a bright citrus aroma and a pleasant sweet-tart taste. No added sugar or water.',
+    'Афшураи навфишурда аз афлесунҳои пухтаву сероб, бо бӯи равшани ситрусӣ ва таъми хуши туршу ширин. Бе иловаи шакар ва об.',
+    'Olgun ve sulu portakallardan taze sıkılmış, belirgin narenciye aromalı, hoş tatlı-ekşi lezzetli meyve suyu. Şeker ve su ilavesiz.',
+    '用成熟多汁的橙子鲜榨而成，具有明亮的柑橘香气和宜人的酸甜口感。不添加糖和水。',
+    'Zumo recién exprimido de naranjas maduras y jugosas, con un intenso aroma cítrico y un agradable sabor agridulce. Sin azúcar ni agua añadidos.'
+  ]],
+  ['Свежевыжатый сок из спелых сочных яблок с лёгким фруктовым ароматом и освежающим кисло-сладким вкусом. Без добавления сахара и воды',[
+    'Pishgan, sersuv olmalardan yangi siqilgan, yengil meva iforiga va tetiklantiruvchi nordon-shirin taʼmga ega sharbat. Shakar va suv qoʻshilmagan.',
+    'Freshly squeezed juice from ripe, juicy apples, with a light fruity aroma and a refreshing sweet-tart taste. No added sugar or water.',
+    'Афшураи навфишурда аз себҳои пухтаву сероб, бо бӯи сабуки мевагӣ ва таъми тароватбахши туршу ширин. Бе иловаи шакар ва об.',
+    'Olgun ve sulu elmalardan taze sıkılmış, hafif meyve aromalı ve ferahlatıcı tatlı-ekşi lezzetli meyve suyu. Şeker ve su ilavesiz.',
+    '用成熟多汁的苹果鲜榨而成，带有淡淡的果香和清爽的酸甜口感。不添加糖和水。',
+    'Zumo recién exprimido de manzanas maduras y jugosas, con un ligero aroma afrutado y un refrescante sabor agridulce. Sin azúcar ni agua añadidos.'
+  ]],
+  ['Светлое пиво с мягким солодовым вкусом, лёгкой хмелевой горчинкой и освежающим послевкусием',[
+    'Yumshoq solod taʼmi, yengil xmel achchiqligi va tetiklantiruvchi yakuniy taʼmga ega och rangli pivo.',
+    'Pale beer with a smooth malty taste, a light hop bitterness and a refreshing finish.',
+    'Пивои равшан бо таъми мулоими солод, талхии сабуки хмел ва пасмаззаи тароватбахш.',
+    'Yumuşak malt tadına, hafif şerbetçiotu acılığına ve ferahlatıcı bitişe sahip açık renkli bira.',
+    '口感柔和的浅色啤酒，带有麦芽风味、轻微的酒花苦味和清爽的余味。',
+    'Cerveza clara con un suave sabor a malta, ligero amargor de lúpulo y un final refrescante.'
+  ]],
+  ['Шотландский купажированный виски 12-летней выдержки с мягким, сбалансированным вкусом, нотами мёда, ванили, спелых яблок и лесных орехов. Обладает насыщенным ароматом и продолжительным бархатистым послевкусием',[
+    '12 yil yetiltirilgan, yumshoq va muvozanatli taʼmga ega shotland kupaj viskisi. Asal, vanil, pishgan olma va funduk notalari, boy ifor va uzoq davom etuvchi baxmaldek yakuniy taʼm.',
+    'A 12-year-old blended Scotch whisky with a smooth, balanced taste and notes of honey, vanilla, ripe apples and hazelnuts. It has a rich aroma and a long, velvety finish.',
+    'Вискии купажии шотландии 12-сола бо таъми мулоиму мутавозин ва нотаҳои асал, ванил, себи пухта ва чормағзи ҷангалӣ. Бӯи ғанӣ ва пасмаззаи дарозу махмалин дорад.',
+    '12 yıl dinlendirilmiş, yumuşak ve dengeli tada sahip harmanlanmış İskoç viskisi; bal, vanilya, olgun elma ve fındık notaları taşır. Zengin aroması ve uzun, kadifemsi bitişi vardır.',
+    '陈酿12年的苏格兰调和威士忌，口感柔和均衡，带有蜂蜜、香草、成熟苹果和榛子的风味。香气浓郁，余味绵长而丝滑。',
+    'Whisky escocés de mezcla envejecido 12 años, de sabor suave y equilibrado, con notas de miel, vainilla, manzanas maduras y avellanas. Tiene un aroma intenso y un final largo y aterciopelado.'
+  ]]
+].map(([source,values])=>[normalizeName(source).replace(/\.$/,''),values]));
+
+// Correct only the specific bad machine outputs encountered, not other
+// manually entered or valid translations.
+const rejectedMenuValues=new Map([
+  ['апельсиновый фреш 250ml|names|en','Orange fresh 250ml'],
+  ['апельсиновый фреш 250ml|names|es','Fresa de naranja 250ml'],
+  ['апельсиновый фреш 250ml|names|tr','250 ml.'],
+  ['апельсиновый фреш 250ml|names|tg','250 мл.'],
+  ['апельсиновый фреш 250ml|names|zh','橙色清新 250ml'],
+  ['яблочный фреш|names|uz','Apple'],
+  ['яблочный фреш|names|en','Apple fresh'],
+  ['яблочный фреш|names|es','Manzana fresca'],
+  ['яблочный фреш|names|tg','Сиб'],
+  ['яблочный фреш|names|zh','苹果冰淇淋'],
+  ['апельсин|marker|uz','mandarin'],
+  ['апельсин|marker|tg','норанҷӣcolor'],
+  ['апельсин|marker|tr','turuncu'],
+  ['яблоко|marker|tg','сиёҳ'],
+  ['chivas regal 12 years|marker|tg','12-солагӣ']
+]);
+
 function knownText(source,target,kind) {
   const index=translationCodes.indexOf(target);
   if(index<0) return '';
   if(kind==='names') return knownName(source,target);
   const normalized=normalizeName(source);
   if(kind==='marker') return ingredients.get(normalized)?.[index] ?? knownName(source,target);
+  const reviewed=descriptionMemory.get(normalized.replace(/\.$/,''))?.[index];
+  if(reviewed) return reviewed;
   let text=normalizeName(String(source).replace(/[,;]?\s*\r?\n\s*/g,'; '));
   let prefix='';
   const label=text.match(/^(состав|ингредиенты)\s*:\s*/u);
@@ -237,6 +314,8 @@ function knownText(source,target,kind) {
   return prefix+saladPrefix+list+(period?(index===4?'。':'.'):'');
 }
 function translatedFieldUsable(value,limit,target,source,kind) {
+  const rejected=rejectedMenuValues.get(normalizeName(source)+'|'+kind+'|'+target);
+  if(rejected && normalizeName(value)===normalizeName(rejected)) return false;
   // Single-word Tajik ingredient names may legitimately coincide with Russian.
   if(!(kind==='names'?usableName(value,target,source):validTranslation(value,limit,target,source))
     || (target==='zh' && /\p{Script=Cyrillic}/u.test(value))) return false;
@@ -306,7 +385,10 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
       if(!Array.isArray(values)) continue;
       for(const [index,job] of batch.entries()) {
         const value=typeof values[index]==='string'?values[index].trim():'';
-        if(!translatedFieldUsable(value,job.limit,target,job.source,job.kind)) continue;
+        if(!translatedFieldUsable(value,job.limit,target,job.source,job.kind)) {
+          if(options.background && value) console.warn('MenuCase: translation rejected',target,job.kind);
+          continue;
+        }
         result[job.field][target]=value;
         try {await write(bucket,job.cacheKey,{value});} catch {}
       }
@@ -327,6 +409,7 @@ async function repairMenuItem(env,slug,id,targets=translationCodes,options={}) {
   const stored=await bucket.get(key);
   if(!stored) return null;
   const item=await stored.json();
+  if(options.fingerprint && options.fingerprint!==await translationJobFingerprint(item)) return {stale:true};
   const before=missingMenuTranslations(item);
   const batchCount=1+Math.ceil((item.markers??[]).length/2);
   if(!before) return {item,added:0,remaining:0,batchCount};
@@ -347,10 +430,22 @@ async function repairMenuItem(env,slug,id,targets=translationCodes,options={}) {
 }
 
 // A durable queue: saving the dish does not wait for CPU inference.
-async function queueMenuTranslation(bucket,slug,item) {
+const translationJobVersion=5;
+const translationJobFingerprint=item=>hash(JSON.stringify([translationJobVersion,item.name,item.description??'',(item.markers??[]).map(marker=>marker.name)]));
+async function queueMenuTranslation(bucket,slug,item,{priority=0}={}) {
   if(!missingMenuTranslations(item)) return false;
-  const key='translation-job/'+slug+'/'+item.id+'/'+await hash(JSON.stringify(['v4',item.name,item.description ?? '',(item.markers??[]).map(marker=>marker.name)]));
-  await bucket.put(key,JSON.stringify({slug,id:item.id,version:4,attempt:0,next:0,target:0,batch:0}),{onlyIf:{etagDoesNotMatch:'*'}});
+  const fingerprint=await translationJobFingerprint(item);
+  const key='translation-job/'+slug+'/'+item.id+'/'+fingerprint;
+  const job={slug,id:item.id,version:translationJobVersion,fingerprint,attempt:0,next:0,target:0,batch:0,priority,queuedAt:Date.now()};
+  const created=await bucket.put(key,JSON.stringify(job),{onlyIf:{etagDoesNotMatch:'*'}});
+  if(!created && priority>0) {
+    const stored=await bucket.get(key);
+    if(stored) {
+      const current=await stored.json();
+      const updated={...current,priority,queuedAt:Date.now(),next:0,attempt:0};
+      await bucket.put(key,JSON.stringify(updated),{onlyIf:{etagMatches:stored.etag}});
+    }
+  }
   return true;
 }
 
@@ -365,17 +460,21 @@ async function repairStoredContent(bucket,slug,item) {
   return saved?updated:null;
 }
 // Revisit old items once on this release, including untranslated descriptions and ingredient markers.
-async function migrateMenuContent(env) {
+async function reconcileMenuTranslations(env,{repairKnown=false}={}) {
   const bucket=env.BUCKET;
-  const marker='translation-migration/menu-content-v5';
-  if(await bucket.get(marker)) return;
   for(const restaurant of await all(bucket,'restaurant/')) {
     if(!slugValid(restaurant.slug??'')) continue;
     for(const item of await menuItems(bucket,'item/'+restaurant.slug+'/')) {
-      const updated=await repairStoredContent(bucket,restaurant.slug,item);
+      const updated=repairKnown?await repairStoredContent(bucket,restaurant.slug,item):item;
       if(updated) await queueMenuTranslation(bucket,restaurant.slug,updated);
     }
   }
+}
+async function migrateMenuContent(env) {
+  const bucket=env.BUCKET;
+  const marker='translation-migration/menu-content-v6';
+  if(await bucket.get(marker)) return;
+  await reconcileMenuTranslations(env,{repairKnown:true});
   await write(bucket,marker,{done:true});
 }
 async function processTranslationJob(env) {
@@ -389,7 +488,7 @@ async function processTranslationJob(env) {
       const stored=await bucket.get(key);
       if(!stored) continue;
       const job=await stored.json();
-      if(job.version!==4) {await bucket.delete(key);continue;}
+      if(job.version!==translationJobVersion) {await bucket.delete(key);continue;}
       if(job.next>Date.now()) continue;
       eligible.push({key,stored,job});
     }
@@ -397,15 +496,16 @@ async function processTranslationJob(env) {
   } while(cursor);
   // Names and descriptions of all dishes take priority over ingredient markers.
   // For equally important tasks, finish the current language cycle first.
-  eligible.sort((a,b)=>(a.job.batch??0)-(b.job.batch??0) ||
-    (b.job.target??0)-(a.job.target??0) || (a.job.next??0)-(b.job.next??0));
+  eligible.sort((a,b)=>(b.job.priority??0)-(a.job.priority??0) ||
+    (a.job.batch??0)-(b.job.batch??0) || (b.job.target??0)-(a.job.target??0) ||
+    (a.job.queuedAt??0)-(b.job.queuedAt??0));
   for(const {key,stored,job} of eligible) {
     if(!slugValid(job.slug) || !idValid(job.id) || !await read(bucket,'restaurant/'+job.slug)) {
       await bucket.delete(key);return true;
     }
     const target=translationCodes[job.target]??translationCodes[0];
-    const result=await repairMenuItem(env,job.slug,job.id,[target],{batch:job.batch??0,background:true});
-    if(!result || result.remaining===0) {await bucket.delete(key);return true;}
+    const result=await repairMenuItem(env,job.slug,job.id,[target],{batch:job.batch??0,background:true,fingerprint:job.fingerprint});
+    if(!result || result.stale || result.remaining===0) {await bucket.delete(key);return true;}
     if(result.conflict) return true;
     const nextTarget=((job.target??0)+1)%translationCodes.length;
     let batch=(job.batch??0)+(nextTarget===0?1:0);
@@ -415,8 +515,11 @@ async function processTranslationJob(env) {
       batch=0;attempt++;
       next=Date.now()+300000;
     }
-    if(attempt>=3) {await bucket.delete(key);return true;}
-    await bucket.put(key,JSON.stringify({...job,target:nextTarget,batch,attempt,next}),{onlyIf:{etagMatches:stored.etag}});
+    // Keep incomplete jobs durable, rather than losing them after three attempts.
+    // Long backoff prevents a repeatedly rejected translation from blocking new dishes.
+    if(attempt>=3) {attempt=0;next=Date.now()+1800000;}
+    const priority=next?0:(job.priority??0);
+    await bucket.put(key,JSON.stringify({...job,target:nextTarget,batch,attempt,next,priority}),{onlyIf:{etagMatches:stored.etag}});
     return true;
   }
   return false;
@@ -792,7 +895,7 @@ async function api(request, url, env, sections) {
       const updated=await repairStoredContent(bucket,slug,item);
       if(!updated) continue;
       if(JSON.stringify(item)!==JSON.stringify(updated)) repaired++;
-      if(await queueMenuTranslation(bucket,slug,updated)) queued++;
+      if(await queueMenuTranslation(bucket,slug,updated,{priority:1})) queued++;
     }
     return json({queued,repaired,preparing:env.TRANSLATOR_READY?.()===false});
   }
@@ -900,8 +1003,9 @@ async function api(request, url, env, sections) {
     }
     if (previous?.photoId && previous.photoId !== photoId) await bucket.delete('photo/'+slug+'/'+previous.photoId);
     let translationQueued=false;
-    try {translationQueued=await queueMenuTranslation(bucket,slug,item);} catch {}
-    return json({item,translationQueued},201);
+    try {translationQueued=await queueMenuTranslation(bucket,slug,item,{priority:1});}
+    catch(issue) {console.warn('MenuCase: translation enqueue failed',issue.code||issue.name);}
+    return json({item,translationQueued,translationPending:missingMenuTranslations(item)>0},201);
   }
   if (method === 'DELETE' && existingId) {
     const key=prefix+action;
@@ -917,7 +1021,7 @@ async function api(request, url, env, sections) {
 export function app(assets,sectionIds) {
   const groups=Array.isArray(sectionIds)?{food:sectionIds,drinks:[],alcohol:[]}:sectionIds;
   const sections=Object.fromEntries(['food','drinks','alcohol'].map(group=>[group,new Set(groups?.[group]??[])]));
-  return {migrateMenuContent:env=>migrateMenuContent(env),processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
+  return {migrateMenuContent:env=>migrateMenuContent(env),reconcileMenuTranslations:env=>reconcileMenuTranslations(env),processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
     const url = new URL(request.url);
     try {
       if (url.pathname.startsWith('/api/')) return await api(request,url,env,sections);

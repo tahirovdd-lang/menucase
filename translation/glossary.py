@@ -10,6 +10,8 @@ DISH_NAMES = {
     "шакароб": ["Shakarob", "Shakarob salad", "Шакароб", "Şakarob salatası", "沙卡罗布沙拉", "Ensalada Shakarob"],
     "плов": ["Osh", "Plov", "Палов", "Pilav", "抓饭", "Plov"],
     "лагман": ["Lagʻmon", "Lagman", "Лағмон", "Lagman", "拉格曼面", "Lagman"],
+    "без добавления сахара и воды": ["Shakar va suv qoʻshilmagan", "No added sugar or water", "Бе иловаи шакар ва об", "Şeker ve su ilavesiz", "不添加糖和水", "Sin azúcar ni agua añadidos"],
+    "без добавления сахара и воды.": ["Shakar va suv qoʻshilmagan.", "No added sugar or water.", "Бе иловаи шакар ва об.", "Şeker ve su ilavesiz.", "不添加糖和水。", "Sin azúcar ni agua añadidos."],
     "манты": ["Manti", "Manti", "Манту", "Mantı", "曼特饺子", "Manti"],
 }
 TERMS = [

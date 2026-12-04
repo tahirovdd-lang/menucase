@@ -1,0 +1,25 @@
+import sys
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "translation"))
+from worker import Translator
+
+class SentenceTranslationTests(unittest.TestCase):
+    def test_each_sentence_is_translated(self):
+        translator = object.__new__(Translator)
+        seen = []
+        def translate_part(sentence, target):
+            seen.append((sentence, target))
+            return {"Свежий сок.": "Fresh juice.", "Без сахара.": "No sugar."}[sentence]
+        translator.translate_part = translate_part
+        self.assertEqual(translator.translate("Свежий сок. Без сахара.", "en"), "Fresh juice. No sugar.")
+        self.assertEqual(len(seen), 2)
+
+    def test_failed_sentence_does_not_hide_part_of_description(self):
+        translator = object.__new__(Translator)
+        translator.translate_part = lambda sentence, target: "Fresh juice." if sentence == "Свежий сок." else ""
+        self.assertEqual(translator.translate("Свежий сок. Без сахара.", "en"), "")
+
+if __name__ == "__main__":
+    unittest.main()
