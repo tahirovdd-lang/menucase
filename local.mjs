@@ -5,6 +5,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import './build.mjs';
+import {ready as translatorReady,translate as localTranslate,stop as stopTranslator,busy as translatorBusy} from './local-translation.mjs';
 
 const {default:worker} = await import('./dist/server/index.js');
 const directory=process.env.MENUCASE_STORAGE_DIR || fileURLToPath(new URL('./.menu-data/',import.meta.url));
@@ -47,6 +48,23 @@ const bucket={
   }
 };
 
+const env={...process.env,BUCKET:bucket,LOCAL_TRANSLATE:localTranslate,TRANSLATOR_READY:translatorReady,TRANSLATOR_BUSY:translatorBusy};
+let processingTranslation=false;
+async function processTranslationQueue() {
+  if(processingTranslation || !translatorReady() || translatorBusy()) return;
+  processingTranslation=true;
+  try {await worker.processTranslationJob(env);} catch(issue) {
+    console.error('MenuCase translation queue:',issue.name);
+  } finally {processingTranslation=false;}
+}
+const translationTimer=setInterval(processTranslationQueue,2500);
+translationTimer.unref();
+for(const signal of ['SIGTERM','SIGINT']) process.once(signal,()=>{
+  clearInterval(translationTimer);
+  stopTranslator();
+  process.exit(0);
+});
+
 const port=Number(process.env.PORT ?? process.env.MENU_PORT ?? 4173);
 const origin='http://127.0.0.1:'+port;
 createServer(async (incoming,outgoing)=>{
@@ -70,7 +88,7 @@ createServer(async (incoming,outgoing)=>{
       init.body=Readable.toWeb(incoming);
       init.duplex='half';
     }
-    const response=await worker.fetch(new Request(url,init),{...process.env,BUCKET:bucket});
+    const response=await worker.fetch(new Request(url,init),env);
     const headers=Object.fromEntries(response.headers);
     const cookies=response.headers.getSetCookie();
     if (cookies.length) headers['set-cookie']=cookies;

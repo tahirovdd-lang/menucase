@@ -86,126 +86,43 @@ async function photoInfo(file) {
 
 
 const translationCodes=['uz','en','tg','tr','zh','es'];
-let memoryCooldownUntil=0;
-
-function decodeTranslation(value) {
-  return value.replace(/&(#x[0-9a-f]+|#\d+|quot|apos|amp|lt|gt);/gi,(whole,entity)=>{
-    const named={quot:'"',apos:"'",amp:'&',lt:'<',gt:'>'};
-    if (entity[0]!=='#') return named[entity.toLowerCase()] ?? whole;
-    const number=entity[1].toLowerCase()==='x' ? parseInt(entity.slice(2),16) : Number(entity.slice(1));
-    return number>=0 && number<=0x10ffff && !(number>=0xd800 && number<=0xdfff) ? String.fromCodePoint(number) : whole;
-  }).trim();
+const translationVersion='madlad400-3b-q2-menu-glossary-v1';
+function validTranslation(value,limit,target,source) {
+  if(typeof value!=='string' || !value.trim() || value.length>limit ||
+    /<\|[^>]*\|>|<\/?think>|MYMEMORY WARNING|QUOTA EXCEEDED/i.test(value)) return false;
+  if(target==='zh' && /\p{L}/u.test(source) && !/\p{Script=Han}/u.test(value)) return false;
+  if(target!=='tg' && target!=='zh' && /\p{Script=Cyrillic}/u.test(value)) return false;
+  if(target==='tg' && /\p{L}/u.test(source) && !/\p{Script=Cyrillic}/u.test(value)) return false;
+  if(value.trim()===source.trim() && /\p{Script=Cyrillic}/u.test(source) && !(target==='tg' && !/\s/u.test(source.trim()))) return false;
+  // Never silently change numbers (portions, weights or counts).
+  const numbers=text=>(text.match(/\d+(?:[.,]\d+)?/g) ?? []).map(n=>n.replace(',','.')).sort().join('|');
+  return numbers(value)===numbers(source);
 }
 
-function validTranslation(value,limit) {
-  return typeof value==='string' && !!value.trim() && value.length<=limit &&
-    !/MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR|QUOTA EXCEEDED|YOU USED ALL AVAILABLE FREE TRANSLATIONS/i.test(value);
-}
-
-function translationChunks(source) {
-  const chunks=[];
-  let remaining=source;
-  while (encoder.encode(remaining).length>450) {
-    let part='';
-    for (const character of remaining) {
-      if (encoder.encode(part+character).length>450) break;
-      part+=character;
-    }
-    const boundary=part.search(/\s+\S*$/);
-    if (boundary>0) part=part.slice(0,boundary);
-    chunks.push(part.trim());
-    remaining=remaining.slice(part.length).trimStart();
-  }
-  if (remaining) chunks.push(remaining);
-  return chunks;
-}
-
-async function memoryTranslation(source,target,env) {
-  if (Date.now()<memoryCooldownUntil) throw new Error('Translation temporarily unavailable');
-  const parts=[];
-  for(const part of translationChunks(source)) {
-    const url=new URL('https://api.mymemory.translated.net/get');
-    url.searchParams.set('q',part);
-    url.searchParams.set('langpair','ru|'+target);
-    const contact=String(env.TRANSLATION_CONTACT_EMAIL ?? '').trim();
-    if(contact) url.searchParams.set('de',contact);
-    let response;
-    try {
-      response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(4500)});
-    } catch (issue) {
-      memoryCooldownUntil=Date.now()+60000;
-      throw issue;
-    }
-    if(response.status===429) {
-      memoryCooldownUntil=Date.now()+300000;
-      throw new Error('Translation temporarily unavailable');
-    }
-    if(!response.ok) throw new Error('Translation unavailable');
-    const result=await response.json();
-    const translated=result?.responseData?.translatedText;
-    if(Number(result?.responseStatus)===429 || /MYMEMORY WARNING|QUOTA EXCEEDED|YOU USED ALL AVAILABLE FREE TRANSLATIONS/i.test(String(translated ?? ''))) {
-      memoryCooldownUntil=Date.now()+300000;
-      throw new Error('Translation temporarily unavailable');
-    }
-    if(Number(result?.responseStatus)!==200 || !validTranslation(translated,10000)) throw new Error('Translation unavailable');
-    parts.push(decodeTranslation(translated));
-  }
-  return parts.join(' ');
-}
-
-async function googleTranslations(sources,target,env) {
-  const key=String(env.GOOGLE_TRANSLATE_API_KEY ?? '').trim();
-  if (!key) return [];
-  const response=await fetch('https://translation.googleapis.com/language/translate/v2',{
-    method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':key},
-    body:JSON.stringify({q:sources,source:'ru',target:target==='zh'?'zh-CN':target,format:'text'}),
-    signal:AbortSignal.timeout(8000)
-  });
-  if(!response.ok) throw new Error('Translation unavailable');
-  const values=(await response.json())?.data?.translations;
-  if(!Array.isArray(values) || values.length!==sources.length) throw new Error('Translation unavailable');
-  return values.map(value=>typeof value?.translatedText==='string'?decodeTranslation(value.translatedText):'');
-}
-
-// Translate only requested fields, preserve successful results, and cache by source and language.
-async function translateMenuFields(env,slug,fields,existing={}) {
+async function translateMenuFields(env,fields,existing={},targets=translationCodes) {
   const result=Object.fromEntries(Object.keys(fields).map(field=>[field,{}]));
-  const keySet=Object.keys(fields);
   const bucket=env.BUCKET;
-  // Google requests can run in parallel. MyMemory requests are kept sequential below.
-  const pending=await Promise.all(translationCodes.map(async target=>{
+  for(const target of targets) {
     const jobs=[];
-    for(const field of keySet) {
-      const {source,limit}=fields[field];
+    for(const [field,{source,limit}] of Object.entries(fields)) {
       if(!source || existing[field]?.[target]?.trim()) continue;
-      const cacheKey='translation/'+slug+'/'+await hash(JSON.stringify(['v1',target,source]));
+      const cacheKey='translation-shared/'+await hash(JSON.stringify([translationVersion,target,source]));
       let cached;
       try {cached=await read(bucket,cacheKey);} catch {}
-      if(validTranslation(cached?.value,limit)) result[field][target]=cached.value;
+      if(validTranslation(cached?.value,limit,target,source)) result[field][target]=cached.value;
       else jobs.push({field,source,limit,cacheKey});
     }
-    return {target,jobs};
-  }));
-  async function accept(target,job,value) {
-    if(!validTranslation(value,job.limit)) return false;
-    result[job.field][target]=value;
-    try {await write(bucket,job.cacheKey,{value});} catch {}
-    return true;
-  }
-  if(String(env.GOOGLE_TRANSLATE_API_KEY ?? '').trim()) {
-    await Promise.all(pending.map(async ({target,jobs})=>{
-      if(!jobs.length) return;
-      try {
-        const values=await googleTranslations(jobs.map(job=>job.source),target,env);
-        await Promise.all(jobs.map((job,index)=>accept(target,job,values[index])));
-      } catch {}
-    }));
-  }
-  for(const {target,jobs} of pending) {
-    for(const job of jobs) {
-      if(result[job.field][target] || Date.now()<memoryCooldownUntil) continue;
-      try {await accept(target,job,await memoryTranslation(job.source,target,env));} catch {}
-    }
+    if(!jobs.length || typeof env.LOCAL_TRANSLATE!=='function') continue;
+    try {
+      const values=await env.LOCAL_TRANSLATE(jobs.map(job=>job.source),target);
+      if(!Array.isArray(values)) continue;
+      for(const [index,job] of jobs.entries()) {
+        const value=typeof values[index]==='string'?values[index].trim():'';
+        if(!validTranslation(value,job.limit,target,job.source)) continue;
+        result[job.field][target]=value;
+        try {await write(bucket,job.cacheKey,{value});} catch {}
+      }
+    } catch {}
   }
   return result;
 }
@@ -213,6 +130,62 @@ async function translateMenuFields(env,slug,fields,existing={}) {
 function missingMenuTranslations(item) {
   return translationCodes.reduce((count,code)=>count+(!item.names?.[code]?.trim()?1:0)+
     (item.description?.trim() && !item.descriptions?.[code]?.trim()?1:0),0);
+}
+
+async function repairMenuItem(env,slug,id,targets=translationCodes) {
+  const bucket=env.BUCKET;
+  const key='item/'+slug+'/'+id;
+  const stored=await bucket.get(key);
+  if(!stored) return null;
+  const item=await stored.json();
+  const before=missingMenuTranslations(item);
+  if(!before) return {item,added:0,remaining:0};
+  const translated=await translateMenuFields(env,{
+    names:{source:item.name,limit:100}, descriptions:{source:item.description || '',limit:500}
+  },{names:item.names,descriptions:item.descriptions},targets);
+  const updated={...item,names:{...item.names,...translated.names},descriptions:{...item.descriptions,...translated.descriptions}};
+  const remaining=missingMenuTranslations(updated);
+  if(remaining===before) return {item,added:0,remaining};
+  const saved=await bucket.put(key,JSON.stringify(updated),{onlyIf:{etagMatches:stored.etag}});
+  return saved ? {item:updated,added:before-remaining,remaining} : {conflict:true};
+}
+
+// A durable queue: saving the dish does not wait for CPU inference.
+async function queueMenuTranslation(bucket,slug,item) {
+  if(!missingMenuTranslations(item)) return false;
+  const key='translation-job/'+slug+'/'+item.id+'/'+await hash(JSON.stringify([item.name,item.description ?? '']));
+  await bucket.put(key,JSON.stringify({slug,id:item.id,attempt:0,next:0,target:0}),{onlyIf:{etagDoesNotMatch:'*'}});
+  return true;
+}
+
+async function processTranslationJob(env) {
+  if(typeof env.LOCAL_TRANSLATE!=='function' || env.TRANSLATOR_READY?.()===false || env.TRANSLATOR_BUSY?.()===true) return false;
+  const bucket=env.BUCKET;
+  let cursor;
+  do {
+    const page=await bucket.list({prefix:'translation-job/',cursor,limit:100});
+    for(const {key} of page.objects) {
+      const stored=await bucket.get(key);
+      if(!stored) continue;
+      const job=await stored.json();
+      if(job.next>Date.now()) continue;
+      if(!slugValid(job.slug) || !idValid(job.id) || !await read(bucket,'restaurant/'+job.slug)) {
+        await bucket.delete(key);return true;
+      }
+      const target=translationCodes[job.target] ?? translationCodes[0];
+      const result=await repairMenuItem(env,job.slug,job.id,[target]);
+      if(!result || result.remaining===0) {await bucket.delete(key);return true;}
+      if(result.conflict) return true;
+      const nextTarget=(job.target+1)%translationCodes.length;
+      const attempt=nextTarget===0 ? job.attempt+1 : job.attempt;
+      if(attempt>=3) {await bucket.delete(key);return true;} // User can retry with the bulk button.
+      await bucket.put(key,JSON.stringify({...job,target:nextTarget,attempt,
+        next:nextTarget===0?Date.now()+300000:0}),{onlyIf:{etagMatches:stored.etag}});
+      return true;
+    }
+    cursor=page.truncated?page.cursor:undefined;
+  } while(cursor);
+  return false;
 }
 
 async function menuItems(bucket,prefix) {
@@ -466,7 +439,7 @@ async function api(request, url, env, sections) {
         return error('Для удаления подтвердите точное название и адрес ресторана.',400);
       // Delete associated content first; leave restaurant record if cleanup fails,
       // so an interrupted operation can be retried by the system administrator.
-      for (const prefix of ['item/'+body.slug+'/','photo/'+body.slug+'/','category-photo/'+body.slug+'/','billing/'+body.slug+'/','translation/'+body.slug+'/']) {
+      for (const prefix of ['item/'+body.slug+'/','photo/'+body.slug+'/','category-photo/'+body.slug+'/','billing/'+body.slug+'/','translation/'+body.slug+'/','translation-job/'+body.slug+'/']) {
         let cursor;
         do {
           const page=await bucket.list({prefix,limit:1000,cursor});
@@ -561,39 +534,36 @@ async function api(request, url, env, sections) {
   const existingId=idValid(action ?? '');
   if (method==='POST' && action==='translate') {
     const body=await request.json();
-    // Retain compatibility with the previous one-text request.
+    if(body.target!=null && !translationCodes.includes(body.target)) return error('Выберите язык.');
+    const targets=body.target?[body.target]:translationCodes;
     if (typeof body.text==='string') {
       const source=body.text.trim();
       if (!source || source.length>500) return error('Введите текст до 500 символов.');
-      const {descriptions}=await translateMenuFields(env,slug,{descriptions:{source,limit:500}});
-      return json({descriptions,failed:translationCodes.filter(code=>!descriptions[code])});
+      const {descriptions}=await translateMenuFields(env,{descriptions:{source,limit:500}},{},targets);
+      return json({descriptions,failed:targets.filter(code=>!descriptions[code])});
     }
     const name=typeof body.name==='string' ? body.name.trim() : '';
     const description=typeof body.description==='string' ? body.description.trim() : '';
     if(!name || name.length>100 || description.length>500) return error('Проверьте название и описание.');
-    const translated=await translateMenuFields(env,slug,{
+    const translated=await translateMenuFields(env,{
       names:{source:name,limit:100}, descriptions:{source:description,limit:500}
-    });
-    return json(translated);
+    },{},targets);
+    return json({...translated,preparing:env.TRANSLATOR_READY?.()===false,busy:env.TRANSLATOR_BUSY?.()===true});
+  }
+  if (method==='POST' && action==='translate-menu') {
+    const items=await menuItems(bucket,prefix);
+    let queued=0;
+    for(const item of items) if(await queueMenuTranslation(bucket,slug,item)) queued++;
+    return json({queued,preparing:env.TRANSLATOR_READY?.()===false});
   }
   if (method==='POST' && action==='translate-missing') {
     const body=await request.json();
     if(!idValid(body.id ?? '')) return error('Позиция не найдена.',404);
-    const key=prefix+body.id;
-    const stored=await bucket.get(key);
-    if(!stored) return error('Позиция не найдена.',404);
-    const item=await stored.json();
-    const before=missingMenuTranslations(item);
-    if(!before) return json({item,added:0,remaining:0});
-    const translated=await translateMenuFields(env,slug,{
-      names:{source:item.name,limit:100}, descriptions:{source:item.description || '',limit:500}
-    },{names:item.names,descriptions:item.descriptions});
-    const updated={...item,names:{...item.names,...translated.names},descriptions:{...item.descriptions,...translated.descriptions}};
-    const remaining=missingMenuTranslations(updated);
-    if(remaining===before) return json({item,added:0,remaining});
-    const saved=await bucket.put(key,JSON.stringify(updated),{onlyIf:{etagMatches:stored.etag}});
-    if(!saved) return error('Позиция изменилась. Повторите перевод.',409);
-    return json({item:updated,added:before-remaining,remaining});
+    if(body.target!=null && !translationCodes.includes(body.target)) return error('Выберите язык.');
+    const result=await repairMenuItem(env,slug,body.id,body.target?[body.target]:translationCodes);
+    if(!result) return error('Позиция не найдена.',404);
+    if(result.conflict) return error('Позиция изменилась. Повторите перевод.',409);
+    return json(result);
   }
   if (method === 'POST' && (action === 'new' || existingId)) {
     if (Number(request.headers.get('Content-Length')) > 4400000) return error('Фото должно весить до 4 МБ.',413);
@@ -655,6 +625,20 @@ async function api(request, url, env, sections) {
       photoId = crypto.randomUUID();
       await bucket.put('photo/'+slug+'/'+photoId,file.stream(),{httpMetadata:{contentType:type}});
     }
+    // Old translations cease to apply when the Russian source changes.
+    // Retain explicitly edited translations and background results for unchanged fields.
+    if(previous) {
+      for(const [current,old,map,oldMap] of [
+        [name,previous.name,names,previous.names],
+        [description,previous.description ?? '',descriptions,previous.descriptions]
+      ]) {
+        for(const code of translationCodes) {
+          if(current!==old && map[code]===oldMap?.[code]) delete map[code];
+          else if(current===old && !map[code]?.trim() && oldMap?.[code]?.trim()) map[code]=oldMap[code];
+        }
+      }
+    }
+    if(!description) for(const code of translationCodes) delete descriptions[code];
     const item = {id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')};
     if (Object.keys(nutrition).length) item.nutrition=nutrition;
     if (section) item.section=section;
@@ -665,7 +649,9 @@ async function api(request, url, env, sections) {
       throw issue;
     }
     if (previous?.photoId && previous.photoId !== photoId) await bucket.delete('photo/'+slug+'/'+previous.photoId);
-    return json({item},201);
+    let translationQueued=false;
+    try {translationQueued=await queueMenuTranslation(bucket,slug,item);} catch {}
+    return json({item,translationQueued},201);
   }
   if (method === 'DELETE' && existingId) {
     const key=prefix+action;
@@ -680,7 +666,7 @@ async function api(request, url, env, sections) {
 
 export function app(assets,sectionIds) {
   const sections=new Set(sectionIds);
-  return {async fetch(request,env) {
+  return {processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
     const url = new URL(request.url);
     try {
       if (url.pathname.startsWith('/api/')) return await api(request,url,env,sections);

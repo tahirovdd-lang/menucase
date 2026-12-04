@@ -952,29 +952,17 @@ async function manageMenu(venue,content) {
   const missing=entry=>activeCodes.some(code=>!entry.names?.[code]?.trim() ||
     (entry.description?.trim() && !entry.descriptions?.[code]?.trim()));
   const repair=button('Доперевести всё меню',async()=>{
-    const pending=entries.filter(missing);
-    if(!pending.length) {status.textContent='Все переводы уже заполнены.';return;}
     if(!editor.hidden) {status.textContent='Сначала сохраните или закройте редактирование блюда.';return;}
     repair.disabled=true;
-    add.disabled=true;
-    list.inert=true;
-    let added=0;
     try {
-      for(let index=0;index<pending.length;index++) {
-        status.textContent='Перевод меню: '+(index+1)+' из '+pending.length+'…';
-        const result=await request(endpoint+'/translate-missing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:pending[index].id})});
-        added+=result.added;
-        entries=entries.map(entry=>entry.id===result.item.id?prepareEntry(result.item):entry);
-      }
-      status.textContent=entries.some(missing)
-        ? (added?'Переводы сохранены. Часть переводов пока недоступна.':'Автоперевод временно недоступен. Повторите позже.')
-        : 'Все переводы меню готовы и сохранены.';
-    } finally {
-      repair.disabled=false;
-      add.disabled=false;
-      list.inert=false;
+      const {items}=await request(endpoint);
+      entries=items.map(prepareEntry);
       drawEntries();
-    }
+      const result=await request(endpoint+'/translate-menu',{method:'POST'});
+      status.textContent=!result.queued?'Все переводы уже заполнены.':result.preparing
+        ? 'Перевод поставлен в очередь. Модель ещё загружается.'
+        : 'Перевод меню запущен. Переводы сохраняются автоматически.';
+    } finally {repair.disabled=false;}
   });
   toolbar.append(search,add,repair);
   const qr=element('div');
@@ -1039,7 +1027,7 @@ async function manageMenu(venue,content) {
       closeEditor();
       drawEntries();
       add.focus();
-      status.textContent='Позиция сохранена.';
+      status.textContent=result.translationQueued?'Позиция сохранена. Перевод выполняется автоматически.':'Позиция сохранена.';
     });
     const translate=button('Перевести название и описание на все языки',async()=>{
       const name=fields.elements.namedItem('name')?.value?.trim();
@@ -1048,18 +1036,35 @@ async function manageMenu(venue,content) {
       translate.disabled=true;
       translate.textContent='Переводим…';
       try {
-        const result=await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,description})});
-        for(const [prefix,values] of [['name-',result.names],['description-',result.descriptions]]) {
-          for(const [code,value] of Object.entries(values ?? {})) {
-            if(!activeCodes.includes(code)) continue;
-            const input=fields.elements.namedItem(prefix+code);
-            if(input) input.value=value;
+        const result={names:{},descriptions:{}};
+        let preparing=false;
+        for(const target of activeCodes) {
+          if(!fields.isConnected) return;
+          let part;
+          for(let retry=0;retry<45;retry++) {
+            if(!fields.isConnected) return;
+            part=await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,description,target})});
+            if(part.preparing || !part.busy || part.names?.[target] || part.descriptions?.[target]) break;
+            await new Promise(resolve=>setTimeout(resolve,1000));
+          }
+          if(part.preparing){preparing=true;break;}
+          if(fields.elements.namedItem('name')?.value?.trim()!==name ||
+            fields.elements.namedItem('description')?.value?.trim()!==description) {
+            status.textContent='Исходный текст изменился. Запустите перевод снова.';return;
+          }
+          for(const [prefix,values] of [['name-',part.names],['description-',part.descriptions]]) {
+            for(const [code,value] of Object.entries(values ?? {})) {
+              if(code!==target) continue;
+              const input=fields.elements.namedItem(prefix+code);
+              if(input) input.value=value;
+              result[prefix==='name-'?'names':'descriptions'][code]=value;
+            }
           }
         }
         const complete=activeCodes.every(code=>result.names?.[code] &&
           (!description || result.descriptions?.[code]));
-        const any=Object.keys(result.names ?? {}).length || Object.keys(result.descriptions ?? {}).length;
-        status.textContent=complete
+        const any=Object.keys(result.names).length || Object.keys(result.descriptions).length;
+        status.textContent=preparing?'Модель ещё загружается. Сохраните блюдо — перевод выполнится автоматически.':complete
           ? 'Переводы готовы. Проверьте и сохраните блюдо.'
           : any
             ? 'Часть переводов готова. Проверьте и сохраните блюдо.'
@@ -1095,7 +1100,7 @@ async function manageMenu(venue,content) {
       const copy=element('div','','admin-item-copy');
       copy.append(element('strong',entry.name),element('span',sectionName(entry.section) ?? t(entry.category),'admin-muted'));
       const actions=element('div','','actions');
-      actions.append(button('Изменить',()=>openEditor(entry),'quiet'),button('Удалить',async()=>{
+      actions.append(button('Изменить',async()=>{const {items}=await request(endpoint);entries=items.map(prepareEntry);const latest=entries.find(item=>item.id===entry.id);if(latest)openEditor(latest);else drawEntries();},'quiet'),button('Удалить',async()=>{
         if (!confirm('Удалить «'+entry.name+'» из меню?')) return;
         await request(endpoint+'/'+entry.id,{method:'DELETE'});
         entries=entries.filter(current=>current.id!==entry.id);
