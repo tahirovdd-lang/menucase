@@ -490,6 +490,8 @@ async function cabinet() {
     return;
   }
 
+  $('#admin-title').parentElement.classList.remove('admin-restaurant-heading');
+  $('#admin-title').parentElement.querySelector('.admin-restaurant-logo')?.remove();
   $('#admin-title').textContent=me.owner ? 'Управление ресторанами' : 'Рестораны';
   const venues=element('section','','admin-card');
   venues.append(element('h2',me.owner ? 'Все рестораны' : 'Ваши рестораны'));
@@ -696,6 +698,14 @@ function markerEditor(item,photoField) {
 }
 async function manage(venue,section) {
   $('#admin-title').textContent=venue.name;
+  const heading=$('#admin-title').parentElement;
+  heading.classList.add('admin-restaurant-heading');
+  heading.querySelector('.admin-restaurant-logo')?.remove();
+  const logo=element('img','','admin-restaurant-logo');
+  logo.alt='Логотип '+venue.name;
+  logo.src='/api/manage/'+venue.slug+'/logo';
+  logo.onerror=()=>logo.hidden=true;
+  heading.insertBefore(logo,$('#admin-title'));
   document.title=venue.name+' · Кабинет администратора';
   const links=element('div','','admin-venue-links');
   links.append(link('Все рестораны',cabinetUrl()),link(t('openMenu'),'/r/'+venue.slug));
