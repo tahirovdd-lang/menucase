@@ -1130,11 +1130,11 @@ async function editLogo(venue,content) {
 async function refreshMenu() {
   const data=await request('/api/restaurants/'+slug);
   restaurant=data.restaurant;
-  updateBrand();
   items=data.items;
   categoryPhotos=data.categoryPhotos ?? {};
-  if (dishId) {showDish(items.find(item=>item.id===dishId));return;}
+  if (dishId) {updateHeaderAccess();showDish(items.find(item=>item.id===dishId));return;}
   $('#restaurant').textContent=data.restaurant.name;
+  updateBrand();
   document.title=data.restaurant.name+' · '+t('titleA')+' '+t('titleB');
   index=0;
   draw();
