@@ -984,7 +984,24 @@ async function manageMenu(venue,content) {
       add.focus();
       status.textContent='Позиция сохранена.';
     });
-    editor.replaceChildren(element('h3',entry?'Редактирование позиции':'Новая позиция'),fields,button('Отмена',()=>{
+    const translate=button('Перевести описание на все языки',async()=>{
+      const source=fields.elements.namedItem('description')?.value?.trim();
+      if (!source) throw new Error('Сначала заполните основное описание на русском.');
+      translate.disabled=true;
+      translate.textContent='Переводим…';
+      try {
+        const result=await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:source})});
+        for (const [code,value] of Object.entries(result.descriptions)) {
+          const input=fields.elements.namedItem('description-'+code);
+          if (input) input.value=value;
+        }
+        status.textContent='Переводы заполнены. Нажмите «Сохранить», чтобы опубликовать их.';
+      } finally {
+        translate.disabled=false;
+        translate.textContent='Перевести описание на все языки';
+      }
+    });
+    editor.replaceChildren(element('h3',entry?'Редактирование позиции':'Новая позиция'),translate,fields,button('Отмена',()=>{
       closeEditor();
       add.focus();
     },'quiet'));
