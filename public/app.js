@@ -23,13 +23,12 @@ const t = key => languages[languageCode].strings[key];
 const sectionName=section=>sectionTranslations[languageCode]?.[section] ?? sectionTranslations.ru[section];
 const regions={en:'gb',ar:'sa',ja:'jp',ko:'kr',zh:'cn',hi:'in',uk:'ua',kk:'kz',ky:'kg',tg:'tj'};
 const regionFor = code => regions[code] ?? code;
-const emojiFlag = region => String.fromCodePoint(...[...region.toUpperCase()].map(letter=>127397+letter.charCodeAt(0)));
 for (const [code,language] of Object.entries(languages)) {
   const option = document.createElement('option');
   option.value = code;
   option.lang = code;
   option.dir = language.direction;
-  option.textContent = emojiFlag(regionFor(code))+' '+code.toUpperCase()+' · '+language.name;
+  option.textContent = language.name;
   selector.append(option);
 }
 const menuParams=new URLSearchParams(location.search);
@@ -970,7 +969,9 @@ async function manageMenu(venue,content) {
 function updateHeaderAccess() {
   const access=me?.restaurants ?? [];
   const canManage=Boolean(restaurant && access.some(venue=>venue.slug===restaurant.slug));
-  $('#account').hidden=!(canManage || (!slug && !adminPage));
+  const account=$('#account');
+  account.href=cabinetUrl(canManage ? restaurant : null);
+  account.hidden=!(canManage || (!slug && !adminPage));
 }
 function updateBrand() {
   const brand=$('.brand');
@@ -1025,13 +1026,11 @@ async function refreshMenu() {
   index=0;
   draw();
 }
-$('#account').onclick=()=>location.assign(cabinetUrl(restaurant));
 function applyLanguage() {
   const selected=languages[languageCode];
   document.documentElement.lang=languageCode;
   document.documentElement.dir=selected.direction;
   selector.value=languageCode;
-  $('#language-code').textContent=languageCode.toUpperCase();
   $('#language-flag').src=flags[regionFor(languageCode)];
   selector.setAttribute('aria-label',t('language'));
   $('#account').textContent=t('cabinet');
