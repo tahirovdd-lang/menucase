@@ -1079,6 +1079,7 @@ async function refreshMenu() {
   restaurant=data.restaurant;
   updateBrand();
   items=data.items;
+  categoryPhotos=data.categoryPhotos ?? {};
   if (dishId) {showDish(items.find(item=>item.id===dishId));return;}
   $('#restaurant').textContent=data.restaurant.name;
   document.title=data.restaurant.name+' · '+t('titleA')+' '+t('titleB');
