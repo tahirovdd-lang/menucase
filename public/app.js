@@ -571,7 +571,19 @@ async function cabinet() {
         control.checked=entry.enabled!==false;
         control.disabled=false;
       };
-      actions.append(toggle);
+      const remove=button('Удалить ресторан',async()=>{
+        const confirmed=window.prompt('Удаление ресторана «'+entry.name+'» удалит меню, фотографии и данные оплат без возможности восстановления. Для подтверждения введите точное название ресторана:');
+        if(confirmed===null) return;
+        if(confirmed!==entry.name) throw new Error('Название не совпадает. Ресторан не удалён.');
+        if(!window.confirm('Окончательно удалить ресторан «'+entry.name+'» и все его данные?')) return;
+        remove.disabled=true;
+        try {
+          await admin('delete',{slug:entry.slug,confirmName:entry.name,confirmSlug:entry.slug});
+          location.reload();
+        } finally {remove.disabled=false;}
+      },'quiet');
+      remove.classList.add('restaurant-delete');
+      actions.append(toggle,remove);
     }
     actions.append(link('Оплаты',cabinetUrl(entry,'billing')));
     if (me.owner) actions.append(link('Администраторы',cabinetUrl(entry,'access')));
