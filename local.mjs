@@ -11,12 +11,13 @@ const bucket=await createLocalBucket(directory);
 
 const env={...process.env,BUCKET:bucket,LOCAL_TRANSLATE:localTranslate,TRANSLATOR_READY:translatorReady,TRANSLATOR_BUSY:translatorBusy};
 let menuContentMigrated=false;
-let processingTranslation=false;
+let translationTimer;
+let queueStopped=false;
 let lastQueueError="";
 let lastQueueErrorAt=0;
 async function processTranslationQueue() {
-  if(processingTranslation) return;
-  processingTranslation=true;
+  if(queueStopped) return;
+  let delay=2500;
   try {
     if(!menuContentMigrated) {
       await worker.migrateMenuContent(env);
@@ -26,21 +27,30 @@ async function processTranslationQueue() {
     // Skip already-translated steps without waiting a full timer interval.
     const tickStarted=Date.now();
     for(let step=0;step<12 && translatorReady() && !translatorBusy();step++) {
-      if(!await worker.processTranslationJob(env) || Date.now()-tickStarted>1000) break;
+      if(!await worker.processTranslationJob(env)) {delay=2500;break;}
+      delay=75; // Continue immediately after productive work, not at the next 2.5 s tick.
+      if(Date.now()-tickStarted>1000) break;
     }
   } catch(issue) {
+    delay=2500;
     const reason=[issue.code||issue.name,issue.syscall].filter(Boolean).join(' ');
     if(reason!==lastQueueError || Date.now()-lastQueueErrorAt>=60000) {
       console.error('MenuCase translation queue:',reason);
       lastQueueError=reason;
       lastQueueErrorAt=Date.now();
     }
-  } finally {processingTranslation=false;}
+  } finally {
+    if(!queueStopped) {
+      translationTimer=setTimeout(processTranslationQueue,delay);
+      translationTimer.unref();
+    }
+  }
 }
-const translationTimer=setInterval(processTranslationQueue,2500);
+translationTimer=setTimeout(processTranslationQueue,250);
 translationTimer.unref();
 for(const signal of ['SIGTERM','SIGINT']) process.once(signal,()=>{
-  clearInterval(translationTimer);
+  queueStopped=true;
+  clearTimeout(translationTimer);
   stopTranslator();
   process.exit(0);
 });
