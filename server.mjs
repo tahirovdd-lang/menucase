@@ -259,13 +259,21 @@ async function api(request, url, env, sections) {
       const object = await bucket.get('logo/'+slug);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Логотип не найден.',404);
     }
+    if (action === 'category-photo' && ['food','drinks','alcohol'].includes(id ?? '')) {
+      const object=await bucket.get('category-photo/'+slug+'/'+id);
+      return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache'}}) : error('Фото категории не найдено.',404);
+    }
     if (action === 'photo' && idValid(id ?? '')) {
       const object = await bucket.get('photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Фото не найдено.',404);
     }
     const items = await menuItems(bucket,prefix);
+    const categoryPhotos={};
+    for (const category of ['food','drinks','alcohol']) {
+      if (await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
+    }
     const logo = await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
-    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo)},items});
+    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo)},items,categoryPhotos});
   }
   const token = cookieValue(request,'menu_session');
   const session = token && /^[a-f0-9]{64}$/.test(token) && await read(bucket,await sessionKey(token));
@@ -379,6 +387,18 @@ async function api(request, url, env, sections) {
     await bucket.delete('logo/'+slug);
     return json({ok:true});
   }
+  if (action==='category-photo' && ['food','drinks','alcohol'].includes(id ?? '')) {
+    const imageKey='category-photo/'+slug+'/'+id;
+    if (method==='POST') {
+      const file=(await request.formData()).get('photo');
+      if (!(file instanceof File) || !file.size || file.size>4194304) return error('Выберите фото до 4 МБ.',413);
+      const type=await photoInfo(file);
+      if (!type) return error('Загрузите JPG, PNG или WebP.');
+      await bucket.put(imageKey,file.stream(),{httpMetadata:{contentType:type}});
+      return json({photo:'/api/restaurants/'+slug+'/category-photo/'+id});
+    }
+    if (method==='DELETE') {await bucket.delete(imageKey);return json({ok:true});}
+  }
   if (method === 'GET') {
     if (action==='appearance') {
       const logo=await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
@@ -392,6 +412,12 @@ async function api(request, url, env, sections) {
     const form = await request.formData();
     const name = String(form.get('name') ?? '').trim();
     const description = String(form.get('description') ?? '').trim();
+    const descriptions={};
+    for (const code of Object.keys(JSON.parse(String(form.get('descriptions') ?? '{}')))) {
+      const value=JSON.parse(String(form.get('descriptions') ?? '{}'))[code];
+      if (typeof value!=='string' || value.length>500 || !/^[a-z]{2}$/.test(code)) return error('Проверьте переводы описаний.');
+      descriptions[code]=value.trim();
+    }
     const category = form.get('category');
     const section = category==='food' ? form.get('section') : '';
     if (section && !sections.has(section)) return error('Выберите подкатегорию блюда.');
@@ -433,7 +459,7 @@ async function api(request, url, env, sections) {
       photoId = crypto.randomUUID();
       await bucket.put('photo/'+slug+'/'+photoId,file.stream(),{httpMetadata:{contentType:type}});
     }
-    const item = {id:itemId,name,description,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')};
+    const item = {id:itemId,name,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')};
     if (Object.keys(nutrition).length) item.nutrition=nutrition;
     if (section) item.section=section;
     try {
