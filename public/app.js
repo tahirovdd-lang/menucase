@@ -973,12 +973,12 @@ async function manageMenu(venue,content) {
     const photoField=field('Фото · JPG, PNG или WebP до 4 МБ','photo',{type:'file',required:false});
     const fields=form('Сохранить',[
       field('Название · русский','name',{value:entry?.name,maxlength:100}),
-      ...Object.entries(languages).filter(([code])=>code!=='ru').map(([code,lang])=>field('Название · '+lang.name,'name-'+code,{value:entry?.names?.[code],maxlength:100,required:false})),
+      (()=>{const details=element('details','','translation-fields');details.append(element('summary','Переводы названий · открыть для проверки или редактирования'));for(const [code,lang] of Object.entries(languages)){if(code!=='ru')details.append(field('Название · '+lang.name,'name-'+code,{value:entry?.names?.[code],maxlength:100,required:false}));}return details;})(),
       categoryField,
       sectionField,
       field('Цена','price',{value:entry?.price,maxlength:32,placeholder:'45 000 сум'}),
       field('Описание · основной язык','description',{type:'textarea',value:entry?.description,maxlength:500,required:false}),
-      ...Object.entries(languages).filter(([code])=>code!=='ru').map(([code,lang])=>field('Описание · '+lang.name,'description-'+code,{type:'textarea',value:entry?.descriptions?.[code],maxlength:500,required:false})),
+      (()=>{const details=element('details','','translation-fields');details.append(element('summary','Переводы описаний · открыть для проверки или редактирования'));for(const [code,lang] of Object.entries(languages)){if(code!=='ru')details.append(field('Описание · '+lang.name,'description-'+code,{type:'textarea',value:entry?.descriptions?.[code],maxlength:500,required:false}));}return details;})(),
       nutritionEditor(entry),
       photoField,
       markerEditor(entry,photoField)
