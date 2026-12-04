@@ -1085,16 +1085,18 @@ function updateHeaderAccess() {
 }
 function updateBrand() {
   const brand=$('.brand');
-  const current=brand.querySelector('img');
-  current?.remove();
-  brand.classList.toggle('has-logo',Boolean(restaurant.logo));
   brand.href=menuUrl;
   brand.setAttribute('aria-label',restaurant.name+' · '+t('openMenu'));
-  if (restaurant.logo) {
-    const image=element('img');
-    image.alt=restaurant.name;
+  brand.querySelector('img')?.remove();
+  const heading=$('#restaurant');
+  heading.querySelector('.restaurant-title-logo')?.remove();
+  heading.classList.toggle('has-restaurant-logo',Boolean(restaurant.logo));
+  if(restaurant.logo){
+    const image=element('img','','restaurant-title-logo');
+    image.alt='Логотип '+restaurant.name;
     image.src=restaurant.logo+'?v='+Date.now();
-    brand.append(image);
+    image.onerror=()=>{image.remove();heading.classList.remove('has-restaurant-logo');};
+    heading.prepend(image);
   }
   updateHeaderAccess();
 }
