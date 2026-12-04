@@ -69,7 +69,7 @@ test('local provider, shared cache, permissions, queue and manual translations',
   const first=await response.json();
   assert.deepEqual(Object.keys(first.names).sort(),[...codes].sort());
   assert.deepEqual(Object.keys(first.descriptions).sort(),[...codes].sort());
-  assert.equal(first.names.zh,'沙拉');
+  assert.equal(first.names.zh,'沙卡罗布沙拉');
   assert.equal(f.calls(),6);
   response=await f.post('translate',{name:'Шакароб',description:'Свежий салат 100 г'},true,'other');
   assert.deepEqual(await response.json(),first);
@@ -107,4 +107,51 @@ test('local provider, shared cache, permissions, queue and manual translations',
   const invalid=await (await f.post('translate',{name:'Чай 10',description:'Чай 10',target:'en'})).json();
   assert.deepEqual(invalid.names,{});
   assert.deepEqual(invalid.descriptions,{});
+});
+
+
+test('known titles are repaired without model; existing manual translations and other menu data survive',async()=>{
+  const f=fixture();
+  await f.initialized;
+  f.setReady(false);
+  f.env.LOCAL_TRANSLATE=async()=>{throw new Error('offline');};
+  const key='item/'+slug+'/'+id;
+  const item=await (await f.bucket.get(key)).json();
+  await f.put(key,{...item,names:{uz:'Шакароб',en:'Шакароб',tg:'Шакароб',tr:'Шакароб',zh:'Шакароб',es:'Ensalada de tomate'}});
+  // Public menu can show corrected names immediately, without modifying stored data on GET.
+  const publicMenu=await (await f.worker.fetch(new Request(origin+'/api/restaurants/'+slug),f.env)).json();
+  assert.equal(publicMenu.items[0].names.en,'Shakarob salad');
+  assert.equal(publicMenu.items[0].names.es,'Ensalada de tomate');
+  assert.equal((await (await f.bucket.get(key)).json()).names.en,'Шакароб');
+  await f.worker.migrateMenuNames(f.env);
+  const saved=await (await f.bucket.get(key)).json();
+  assert.deepEqual(saved.names,{uz:'Shakarob',en:'Shakarob salad',tg:'Шакароб',tr:'Şakarob salatası',zh:'沙卡罗布沙拉',es:'Ensalada de tomate'});
+  assert.equal(saved.photoId,item.photoId);
+  assert.equal(saved.price,item.price);
+  assert.equal(saved.description,item.description);
+  const manual=await (await f.post('translate',{name:'Плов',target:'en'})).json();
+  assert.equal(manual.names.en,'Plov');
+  const newItem=await (await f.save({name:'Самса',description:''})).json();
+  assert.equal(newItem.item.names.zh,'烤包子');
+  assert.equal(newItem.translationQueued,false);
+  // Bulk repair works while the model is still unavailable.
+  await f.put(key,{...saved,names:{en:'Шакароб',es:'Ensalada de tomate'}});
+  const bulk=await (await f.post('translate-menu',{})).json();
+  assert.equal(bulk.repaired,1);
+  assert.equal((await (await f.bucket.get(key)).json()).names.en,'Shakarob salad');
+});
+
+test('incorrect non-dictionary names are queued and replaced by local inference',async()=>{
+  const f=fixture();
+  await f.initialized;
+  const key='item/'+slug+'/'+id;
+  const item=await (await f.bucket.get(key)).json();
+  await f.put(key,{...item,name:'Свежий салат',description:'',names:{uz:'Свежий салат',en:'Свежий салат',tg:'Свежий салат',tr:'Свежий салат',zh:'Свежий салат',es:'Ensalada fresca'}});
+  await f.worker.migrateMenuNames(f.env);
+  for(let i=0;i<6;i++) await f.worker.processTranslationJob(f.env);
+  const saved=await (await f.bucket.get(key)).json();
+  assert.equal(saved.names.en,'Salad');
+  assert.equal(saved.names.tg,'Хӯриш');
+  assert.equal(saved.names.zh,'沙拉');
+  assert.equal(saved.names.es,'Ensalada fresca');
 });

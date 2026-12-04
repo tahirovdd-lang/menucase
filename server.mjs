@@ -86,14 +86,73 @@ async function photoInfo(file) {
 
 
 const translationCodes=['uz','en','tg','tr','zh','es'];
-const translationVersion='madlad400-3b-q2-menu-glossary-v1';
+const translationVersion='madlad400-3b-q2-menu-glossary-v2';
+// Reviewed dish names are available immediately, even while local inference is unavailable.
+// Exact matches only: do not guess ingredients or replace manually translated names.
+const dishNames=new Map(Object.entries({
+  'шакароб':['Shakarob','Shakarob salad','Шакароб','Şakarob salatası','沙卡罗布沙拉','Ensalada Shakarob'],
+  'ачичук':['Achchiq-chuchuk','Achichuk salad','Ачичук','Açıkçuk salatası','阿奇丘克沙拉','Ensalada Achichuk'],
+  'плов':['Osh','Plov','Палов','Pilav','抓饭','Plov'],
+  'узбекский плов':['Oʻzbek oshi','Uzbek plov','Палови ӯзбекӣ','Özbek pilavı','乌兹别克抓饭','Plov uzbeko'],
+  'самаркандский плов':['Samarqand oshi','Samarkand plov','Палови самарқандӣ','Semerkant pilavı','撒马尔罕抓饭','Plov de Samarcanda'],
+  'лагман':['Lagʻmon','Lagman','Лағмон','Lagman','拉格曼面','Lagman'],
+  'манты':['Manti','Manti','Манту','Mantı','曼特饺子','Manti'],
+  'самса':['Somsa','Samsa','Самбӯса','Samsa','烤包子','Samsa'],
+  'шурпа':['Shoʻrva','Shurpa soup','Шӯрбо','Şorpa çorbası','舒尔帕汤','Sopa shurpa'],
+  'мастава':['Mastava','Mastava soup','Мастоба','Mastava çorbası','马斯塔瓦汤','Sopa mastava'],
+  'чучвара':['Chuchvara','Chuchvara dumplings','Чучвара','Çuçvara mantısı','楚楚瓦拉饺子','Chuchvara'],
+  'шашлык':['Shashlik','Shashlik','Шашлик','Şiş kebap','烤肉串','Brocheta de carne'],
+  'шашлык из баранины':['Qoʻy goʻshtidan shashlik','Lamb skewers','Шашлики гӯшти гӯсфанд','Kuzu şiş','羊肉串','Brochetas de cordero'],
+  'шашлык из говядины':['Mol goʻshtidan shashlik','Beef skewers','Шашлики гӯшти гов','Dana şiş','牛肉串','Brochetas de res'],
+  'шашлык из курицы':['Tovuq shashlik','Chicken skewers','Шашлики мурғ','Tavuk şiş','鸡肉串','Brochetas de pollo'],
+  'люля-кебаб':['Loʻla kabob','Lula kebab','Лӯлакабоб','Lüle kebabı','绞肉烤串','Kebab lula'],
+  'казан-кебаб':['Qozon kabob','Kazan kebab','Қазонкабоб','Kazan kebabı','卡赞烤肉','Kebab kazan'],
+  'долма':['Doʻlma','Dolma','Долма','Dolma','多尔玛','Dolma'],
+  'салат цезарь':['Sezar salati','Caesar salad','Хӯриши Сезар','Sezar salatası','凯撒沙拉','Ensalada César'],
+  'цезарь':['Sezar','Caesar salad','Сезар','Sezar salatası','凯撒沙拉','Ensalada César'],
+  'греческий салат':['Grekcha salat','Greek salad','Хӯриши юнонӣ','Yunan salatası','希腊沙拉','Ensalada griega'],
+  'оливье':['Olivye salati','Olivier salad','Хӯриши Оливйе','Olivye salatası','奥利维耶沙拉','Ensalada Olivier'],
+  'салат из баклажанов':['Baqlajonli salat','Eggplant salad','Хӯриши боимҷон','Patlıcan salatası','茄子沙拉','Ensalada de berenjena'],
+  'говядина с овощами':['Sabzavotli mol goʻshti','Beef with vegetables','Гӯшти гов бо сабзавот','Sebzeli dana eti','牛肉配蔬菜','Carne de res con verduras'],
+  'салат из свежих овощей':['Yangi sabzavotli salat','Fresh vegetable salad','Хӯриши сабзавоти тару тоза','Taze sebze salatası','新鲜蔬菜沙拉','Ensalada de verduras frescas'],
+  'овощной салат':['Sabzavotli salat','Vegetable salad','Хӯриши сабзавотӣ','Sebze salatası','蔬菜沙拉','Ensalada de verduras'],
+  'фруктовый салат':['Mevali salat','Fruit salad','Хӯриши мевагӣ','Meyve salatası','水果沙拉','Ensalada de frutas'],
+  'куриный суп':['Tovuq shoʻrva','Chicken soup','Шӯрбои мурғ','Tavuk çorbası','鸡汤','Sopa de pollo'],
+  'чечевичный суп':['Yasmiq shoʻrva','Lentil soup','Шӯрбои наск','Mercimek çorbası','扁豆汤','Sopa de lentejas'],
+  'картофель фри':['Fri kartoshka','French fries','Картошкаи фри','Patates kızartması','薯条','Papas fritas'],
+  'лепешка':['Non','Flatbread','Нон','Yassı ekmek','馕','Pan plano'],
+  'черный чай':['Qora choy','Black tea','Чойи сиёҳ','Siyah çay','红茶','Té negro'],
+  'зеленый чай':['Koʻk choy','Green tea','Чойи сабз','Yeşil çay','绿茶','Té verde'],
+  'чай':['Choy','Tea','Чой','Çay','茶','Té'],
+  'кофе':['Qahva','Coffee','Қаҳва','Kahve','咖啡','Café'],
+  'вода':['Suv','Water','Об','Su','水','Agua'],
+  'лимонад':['Limonad','Lemonade','Лимонад','Limonata','柠檬水','Limonada'],
+  'мороженое':['Muzqaymoq','Ice cream','Яхмос','Dondurma','冰淇淋','Helado']
+}));
+const normalizeName=text=>String(text??'').normalize('NFC').trim().toLowerCase().replace(/ё/g,'е').replace(/[‐‑–—]/g,'-').replace(/\s+/g,' ');
+function knownName(source,target) {
+  return dishNames.get(normalizeName(source))?.[translationCodes.indexOf(target)] ?? '';
+}
+function usableName(value,target,source) {
+  return validTranslation(value,100,target,source) &&
+    !(target==='zh' && /\p{Script=Cyrillic}/u.test(value));
+}
+function withKnownNames(item) {
+  const names={...item.names};
+  for(const target of translationCodes) {
+    if(usableName(names[target],target,item.name)) continue;
+    const value=knownName(item.name,target);
+    if(value) names[target]=value;
+  }
+  return {...item,names};
+}
 function validTranslation(value,limit,target,source) {
   if(typeof value!=='string' || !value.trim() || value.length>limit ||
     /<\|[^>]*\|>|<\/?think>|MYMEMORY WARNING|QUOTA EXCEEDED/i.test(value)) return false;
   if(target==='zh' && /\p{L}/u.test(source) && !/\p{Script=Han}/u.test(value)) return false;
   if(target!=='tg' && target!=='zh' && /\p{Script=Cyrillic}/u.test(value)) return false;
   if(target==='tg' && /\p{L}/u.test(source) && !/\p{Script=Cyrillic}/u.test(value)) return false;
-  if(value.trim()===source.trim() && /\p{Script=Cyrillic}/u.test(source) && !(target==='tg' && !/\s/u.test(source.trim()))) return false;
+  if(normalizeName(value)===normalizeName(source) && /\p{Script=Cyrillic}/u.test(source) && !(target==='tg' && !/\s/u.test(source.trim()))) return false;
   // Never silently change numbers (portions, weights or counts).
   const numbers=text=>(text.match(/\d+(?:[.,]\d+)?/g) ?? []).map(n=>n.replace(',','.')).sort().join('|');
   return numbers(value)===numbers(source);
@@ -105,11 +164,13 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
   for(const target of targets) {
     const jobs=[];
     for(const [field,{source,limit}] of Object.entries(fields)) {
-      if(!source || existing[field]?.[target]?.trim()) continue;
-      const cacheKey='translation-shared/'+await hash(JSON.stringify([translationVersion,target,source]));
+      if(!source || (field==='names' ? usableName(existing[field]?.[target],target,source) : existing[field]?.[target]?.trim())) continue;
+      const known=field==='names' && knownName(source,target);
+      if(known) {result[field][target]=known;continue;}
+      const cacheKey='translation-shared/'+await hash(JSON.stringify([translationVersion,field,target,source]));
       let cached;
       try {cached=await read(bucket,cacheKey);} catch {}
-      if(validTranslation(cached?.value,limit,target,source)) result[field][target]=cached.value;
+      if((field==='names'?usableName(cached?.value,target,source):validTranslation(cached?.value,limit,target,source))) result[field][target]=cached.value;
       else jobs.push({field,source,limit,cacheKey});
     }
     if(!jobs.length || typeof env.LOCAL_TRANSLATE!=='function') continue;
@@ -118,7 +179,7 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
       if(!Array.isArray(values)) continue;
       for(const [index,job] of jobs.entries()) {
         const value=typeof values[index]==='string'?values[index].trim():'';
-        if(!validTranslation(value,job.limit,target,job.source)) continue;
+        if(!(job.field==='names'?usableName(value,target,job.source):validTranslation(value,job.limit,target,job.source))) continue;
         result[job.field][target]=value;
         try {await write(bucket,job.cacheKey,{value});} catch {}
       }
@@ -128,7 +189,7 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
 }
 
 function missingMenuTranslations(item) {
-  return translationCodes.reduce((count,code)=>count+(!item.names?.[code]?.trim()?1:0)+
+  return translationCodes.reduce((count,code)=>count+(!usableName(item.names?.[code],code,item.name)?1:0)+
     (item.description?.trim() && !item.descriptions?.[code]?.trim()?1:0),0);
 }
 
@@ -158,6 +219,30 @@ async function queueMenuTranslation(bucket,slug,item) {
   return true;
 }
 
+async function repairStoredNames(bucket,slug,item) {
+  const key='item/'+slug+'/'+item.id;
+  const stored=await bucket.get(key);
+  if(!stored) return null;
+  const current=await stored.json();
+  const updated=withKnownNames(current);
+  if(JSON.stringify(current.names??{})===JSON.stringify(updated.names)) return current;
+  const saved=await bucket.put(key,JSON.stringify(updated),{onlyIf:{etagMatches:stored.etag}});
+  return saved?updated:null;
+}
+// Revisit old items once on this release, including incorrectly filled Russian titles.
+async function migrateMenuNames(env) {
+  const bucket=env.BUCKET;
+  const marker='translation-migration/names-v2';
+  if(await bucket.get(marker)) return;
+  for(const restaurant of await all(bucket,'restaurant/')) {
+    if(!slugValid(restaurant.slug??'')) continue;
+    for(const item of await menuItems(bucket,'item/'+restaurant.slug+'/')) {
+      const updated=await repairStoredNames(bucket,restaurant.slug,item);
+      if(updated) await queueMenuTranslation(bucket,restaurant.slug,updated);
+    }
+  }
+  await write(bucket,marker,{done:true});
+}
 async function processTranslationJob(env) {
   if(typeof env.LOCAL_TRANSLATE!=='function' || env.TRANSLATOR_READY?.()===false || env.TRANSLATOR_BUSY?.()===true) return false;
   const bucket=env.BUCKET;
@@ -371,7 +456,7 @@ async function api(request, url, env, sections) {
       const object = await bucket.get('photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Фото не найдено.',404);
     }
-    const items = await menuItems(bucket,prefix);
+    const items = (await menuItems(bucket,prefix)).map(withKnownNames);
     const categoryPhotos={};
     for (const category of ['food','drinks','alcohol']) {
       if (await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
@@ -553,8 +638,14 @@ async function api(request, url, env, sections) {
   if (method==='POST' && action==='translate-menu') {
     const items=await menuItems(bucket,prefix);
     let queued=0;
-    for(const item of items) if(await queueMenuTranslation(bucket,slug,item)) queued++;
-    return json({queued,preparing:env.TRANSLATOR_READY?.()===false});
+    let repaired=0;
+    for(const item of items) {
+      const updated=await repairStoredNames(bucket,slug,item);
+      if(!updated) continue;
+      if(JSON.stringify(item.names??{})!==JSON.stringify(updated.names)) repaired++;
+      if(await queueMenuTranslation(bucket,slug,updated)) queued++;
+    }
+    return json({queued,repaired,preparing:env.TRANSLATOR_READY?.()===false});
   }
   if (method==='POST' && action==='translate-missing') {
     const body=await request.json();
@@ -639,7 +730,7 @@ async function api(request, url, env, sections) {
       }
     }
     if(!description) for(const code of translationCodes) delete descriptions[code];
-    const item = {id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')};
+    const item = withKnownNames({id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')});
     if (Object.keys(nutrition).length) item.nutrition=nutrition;
     if (section) item.section=section;
     try {
@@ -666,7 +757,7 @@ async function api(request, url, env, sections) {
 
 export function app(assets,sectionIds) {
   const sections=new Set(sectionIds);
-  return {processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
+  return {migrateMenuNames:env=>migrateMenuNames(env),processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
     const url = new URL(request.url);
     try {
       if (url.pathname.startsWith('/api/')) return await api(request,url,env,sections);
@@ -689,3 +780,4 @@ export function app(assets,sectionIds) {
     }
   }};
 }
+

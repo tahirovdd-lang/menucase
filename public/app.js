@@ -949,8 +949,6 @@ async function manageMenu(venue,content) {
   search.setAttribute('aria-label','Поиск по названиям позиций');
   toolbar.append(filter);
   const activeCodes=Object.keys(languages).filter(code=>code!=='ru');
-  const missing=entry=>activeCodes.some(code=>!entry.names?.[code]?.trim() ||
-    (entry.description?.trim() && !entry.descriptions?.[code]?.trim()));
   const repair=button('Доперевести всё меню',async()=>{
     if(!editor.hidden) {status.textContent='Сначала сохраните или закройте редактирование блюда.';return;}
     repair.disabled=true;
@@ -959,7 +957,7 @@ async function manageMenu(venue,content) {
       entries=items.map(prepareEntry);
       drawEntries();
       const result=await request(endpoint+'/translate-menu',{method:'POST'});
-      status.textContent=!result.queued?'Все переводы уже заполнены.':result.preparing
+      status.textContent=!result.queued?(result.repaired?'Названия блюд обновлены.':'Все переводы уже заполнены.'):result.preparing
         ? 'Перевод поставлен в очередь. Модель ещё загружается.'
         : 'Перевод меню запущен. Переводы сохраняются автоматически.';
     } finally {repair.disabled=false;}
@@ -1047,7 +1045,7 @@ async function manageMenu(venue,content) {
             if(part.preparing || !part.busy || part.names?.[target] || part.descriptions?.[target]) break;
             await new Promise(resolve=>setTimeout(resolve,1000));
           }
-          if(part.preparing){preparing=true;break;}
+          if(part.preparing) preparing=true;
           if(fields.elements.namedItem('name')?.value?.trim()!==name ||
             fields.elements.namedItem('description')?.value?.trim()!==description) {
             status.textContent='Исходный текст изменился. Запустите перевод снова.';return;
@@ -1064,8 +1062,9 @@ async function manageMenu(venue,content) {
         const complete=activeCodes.every(code=>result.names?.[code] &&
           (!description || result.descriptions?.[code]));
         const any=Object.keys(result.names).length || Object.keys(result.descriptions).length;
-        status.textContent=preparing?'Модель ещё загружается. Сохраните блюдо — перевод выполнится автоматически.':complete
+        status.textContent=complete
           ? 'Переводы готовы. Проверьте и сохраните блюдо.'
+          : preparing?'Сохраните блюдо — оставшиеся переводы выполнятся автоматически.'
           : any
             ? 'Часть переводов готова. Проверьте и сохраните блюдо.'
             : 'Автоперевод временно недоступен.';
@@ -1210,6 +1209,12 @@ selector.onchange=()=>{
   languageCode=selector.value;
   try {localStorage.setItem(languageKey,languageCode);} catch {}
   applyLanguage();
+  // Background translation may have finished since this menu was opened.
+  if(slug && !adminPage && restaurant) request('/api/restaurants/'+slug).then(data=>{
+    items=data.items;
+    if(dishId) showDish(items.find(item=>item.id===dishId));
+    else draw();
+  }).catch(()=>{});
 };
 if (slug) document.documentElement.classList.add('restaurant-menu');
 applyLanguage();
@@ -1232,3 +1237,4 @@ if (adminPage) {
   refreshMenu().catch(error=>$('main').replaceChildren(element('h2',error.message)));
   request('/api/me').then(data=>{me=data;updateHeaderAccess();}).catch(()=>{});
 }
+

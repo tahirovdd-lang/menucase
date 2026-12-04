@@ -22,6 +22,8 @@ TERMS = [
     (r"зелень|зелени|зеленью", ["koʻkatlar", "herbs", "кабудӣ", "yeşillik", "香草", "hierbas"]),
     (r"огур(?:ец|ца|цы|цов|цами|цам|цах|цом|цу|це)", ["bodring", "cucumber", "бодиринг", "salatalık", "黄瓜", "pepino"]),
     (r"чеснок(?:а|ом|у|е)?", ["sarimsoq", "garlic", "сирпиёз", "sarımsak", "大蒜", "ajo"]),
+    (r"баклажан(?:ы|ов|ами|ам|ах|а|ом|у|е)?", ["baqlajon", "eggplant", "боимҷон", "patlıcan", "茄子", "berenjena"]),
+    (r"овощ(?:и|ей|ами|ам|ах|а|ем|у|е)?", ["sabzavotlar", "vegetables", "сабзавот", "sebzeler", "蔬菜", "verduras"]),
     (r"морков(?:ь|и|ью|ок|кой)", ["sabzi", "carrot", "сабзӣ", "havuç", "胡萝卜", "zanahoria"]),
     (r"картофел(?:ь|я|ем|ю|е)|картошк(?:а|и|ой|е|у)", ["kartoshka", "potato", "картошка", "patates", "土豆", "patata"]),
     (r"говядин(?:а|ы|ой|е|у)", ["mol goʻshti", "beef", "гӯшти гов", "dana eti", "牛肉", "carne de res"]),
@@ -91,3 +93,4 @@ def uzbek_latin(text):
             part = part[:1].upper() + part[1:]
         output.append(part)
     return "".join(output)
+

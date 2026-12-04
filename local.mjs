@@ -49,11 +49,18 @@ const bucket={
 };
 
 const env={...process.env,BUCKET:bucket,LOCAL_TRANSLATE:localTranslate,TRANSLATOR_READY:translatorReady,TRANSLATOR_BUSY:translatorBusy};
+let namesMigrated=false;
 let processingTranslation=false;
 async function processTranslationQueue() {
-  if(processingTranslation || !translatorReady() || translatorBusy()) return;
+  if(processingTranslation) return;
   processingTranslation=true;
-  try {await worker.processTranslationJob(env);} catch(issue) {
+  try {
+    if(!namesMigrated) {
+      await worker.migrateMenuNames(env);
+      namesMigrated=true;
+    }
+    if(translatorReady() && !translatorBusy()) await worker.processTranslationJob(env);
+  } catch(issue) {
     console.error('MenuCase translation queue:',issue.name);
   } finally {processingTranslation=false;}
 }
@@ -99,3 +106,4 @@ createServer(async (incoming,outgoing)=>{
     outgoing.writeHead(500).end();
   }
 }).listen(port,process.env.HOST ?? '127.0.0.1',()=>console.log('MenuCase web · port '+port));
+
