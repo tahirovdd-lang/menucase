@@ -1,56 +1,19 @@
 import {createServer} from 'node:http';
 import {Readable} from 'node:stream';
-import {mkdir,readFile,readdir,rename,rm,writeFile} from 'node:fs/promises';
-import {createHash,randomUUID} from 'node:crypto';
-import {join} from 'node:path';
+import {createLocalBucket} from './local-bucket.mjs';
 import {fileURLToPath} from 'node:url';
 import './build.mjs';
 import {ready as translatorReady,translate as localTranslate,stop as stopTranslator,busy as translatorBusy} from './local-translation.mjs';
 
 const {default:worker} = await import('./dist/server/index.js');
 const directory=process.env.MENUCASE_STORAGE_DIR || fileURLToPath(new URL('./.menu-data/',import.meta.url));
-await mkdir(directory,{recursive:true});
-const path=key=>join(directory,Buffer.from(key).toString('hex')+'.json');
-const operations=new Map();
-
-const bucket={
-  async get(key) {
-    try {
-      const {content,type,etag}=JSON.parse(await readFile(path(key),'utf8'));
-      const bytes=Buffer.from(content,'base64');
-      return {body:bytes,httpMetadata:{contentType:type},etag,json:async()=>JSON.parse(bytes.toString('utf8'))};
-    } catch (error) {
-      if (error.code!=='ENOENT') throw error;
-      return null;
-    }
-  },
-  async put(key,value,{httpMetadata,onlyIf}={}) {
-    const bytes=Buffer.from(await new Response(value).arrayBuffer());
-    const previous=operations.get(key) ?? Promise.resolve();
-    const operation=previous.catch(()=>{}).then(async()=>{
-      const current=onlyIf && await this.get(key);
-      if ((onlyIf?.etagDoesNotMatch==='*' && current) || (onlyIf?.etagMatches && current?.etag!==onlyIf.etagMatches)) return null;
-      const etag=createHash('sha256').update(bytes).digest('hex');
-      const temporary=path(key)+'.'+randomUUID();
-      await writeFile(temporary,JSON.stringify({content:bytes.toString('base64'),type:httpMetadata?.contentType,etag}));
-      await rename(temporary,path(key));
-      return {etag};
-    });
-    operations.set(key,operation);
-    try {return await operation;}
-    finally {if (operations.get(key)===operation) operations.delete(key);}
-  },
-  async delete(key) {await rm(path(key),{force:true});},
-  async list({prefix}) {
-    const keys=(await readdir(directory)).filter(file=>/^[a-f0-9]+\.json$/.test(file))
-      .map(file=>Buffer.from(file.slice(0,-5),'hex').toString('utf8'));
-    return {objects:keys.filter(key=>key.startsWith(prefix)).map(key=>({key}))};
-  }
-};
+const bucket=await createLocalBucket(directory);
 
 const env={...process.env,BUCKET:bucket,LOCAL_TRANSLATE:localTranslate,TRANSLATOR_READY:translatorReady,TRANSLATOR_BUSY:translatorBusy};
 let menuContentMigrated=false;
 let processingTranslation=false;
+let lastQueueError="";
+let lastQueueErrorAt=0;
 async function processTranslationQueue() {
   if(processingTranslation) return;
   processingTranslation=true;
@@ -58,10 +21,16 @@ async function processTranslationQueue() {
     if(!menuContentMigrated) {
       await worker.migrateMenuContent(env);
       menuContentMigrated=true;
+      console.log('MenuCase: translation queue initialized');
     }
     if(translatorReady() && !translatorBusy()) await worker.processTranslationJob(env);
   } catch(issue) {
-    console.error('MenuCase translation queue:',issue.name);
+    const reason=[issue.code||issue.name,issue.syscall].filter(Boolean).join(' ');
+    if(reason!==lastQueueError || Date.now()-lastQueueErrorAt>=60000) {
+      console.error('MenuCase translation queue:',reason);
+      lastQueueError=reason;
+      lastQueueErrorAt=Date.now();
+    }
   } finally {processingTranslation=false;}
 }
 const translationTimer=setInterval(processTranslationQueue,2500);

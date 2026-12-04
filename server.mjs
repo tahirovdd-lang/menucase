@@ -359,7 +359,7 @@ async function repairStoredContent(bucket,slug,item) {
 // Revisit old items once on this release, including untranslated descriptions and ingredient markers.
 async function migrateMenuContent(env) {
   const bucket=env.BUCKET;
-  const marker='translation-migration/menu-content-v3';
+  const marker='translation-migration/menu-content-v4';
   if(await bucket.get(marker)) return;
   for(const restaurant of await all(bucket,'restaurant/')) {
     if(!slugValid(restaurant.slug??'')) continue;
