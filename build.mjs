@@ -1,6 +1,6 @@
 import {sectionTranslations} from './public/languages.js';
 import {createHash} from 'node:crypto';
-import {mkdir,readFile,writeFile,copyFile} from 'node:fs/promises';
+import {mkdir,readFile,writeFile} from 'node:fs/promises';
 
 const types = {'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','languages.js':'text/javascript','flags.js':'text/javascript','qr-encoder.js':'text/javascript'};
 const assets = {};
@@ -21,6 +21,4 @@ assets['/app.js'].body = assets['/app.js'].body.replace(/from '(\.\/[^']+\.js)'/
 const source = await readFile(new URL('./server.mjs',import.meta.url),'utf8');
 const dist = new URL('./dist/',import.meta.url);
 await mkdir(new URL('server/',dist),{recursive:true});
-await mkdir(new URL('.openai/',dist),{recursive:true});
 await writeFile(new URL('server/index.js',dist),source.replace('export function app','function app')+'\nexport default app('+JSON.stringify(assets)+','+JSON.stringify(Object.keys(sectionTranslations.ru))+');\n');
-await copyFile(new URL('./.openai/hosting.json',import.meta.url),new URL('.openai/hosting.json',dist));
