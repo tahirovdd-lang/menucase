@@ -411,7 +411,7 @@ async function api(request, url, env, sections) {
     const body=await request.json();
     const source=String(body.text ?? '').trim();
     if (!source || source.length>500) return error('Введите описание до 500 символов.');
-    const codes=['uz','en','it','es','fr','de','pt','tr','kk','ky','tg','az','ar','zh','ja','ko','hi','uk','pl'];
+    const codes=['uz','en','tg','tr','zh','es'];
     const descriptions={};
     const failed=[];
     const failureReasons={};
