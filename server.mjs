@@ -414,6 +414,7 @@ async function api(request, url, env, sections) {
     const codes=['uz','en','it','es','fr','de','pt','tr','kk','ky','tg','az','ar','zh','ja','ko','hi','uk','pl'];
     const descriptions={};
     const failed=[];
+    const failureReasons={};
     const contact=String(env.TRANSLATION_CONTACT_EMAIL ?? '').trim();
     const utf8=new TextEncoder();
     // MyMemory limits each q to 500 UTF-8 bytes. Split on character boundaries.
@@ -439,16 +440,16 @@ async function api(request, url, env, sections) {
           const result=await response.json();
           const translated=result?.responseData?.translatedText;
           if (Number(result?.responseStatus)!==200 || typeof translated!=='string' || !translated.trim() ||
-              /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR|QUOTA EXCEEDED/i.test(translated)) throw new Error('Нет перевода');
+              /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR|QUOTA EXCEEDED/i.test(translated)) throw new Error(String(result?.responseDetails || translated || 'Нет перевода').slice(0,150));
           parts.push(translated.replace(/&#(\\d+);/g,(_,number)=>String.fromCodePoint(Number(number))).replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>'));
         }
         descriptions[target]=parts.join('');
-      } catch {failed.push(target);}
+      } catch (issue) {failed.push(target);failureReasons[target]=issue?.name==='TimeoutError'?'Время ожидания истекло':String(issue?.message || issue).slice(0,150);}
     };
     for(let offset=0;offset<codes.length;offset+=5) {
       await Promise.all(codes.slice(offset,offset+5).map(translateOne));
     }
-    return json({descriptions,failed,provider:'MyMemory'});
+    return json({descriptions,failed,failureReasons,provider:'MyMemory'});
   }
   if (method === 'POST' && (action === 'new' || existingId)) {
     if (Number(request.headers.get('Content-Length')) > 4400000) return error('Фото должно весить до 4 МБ.',413);
