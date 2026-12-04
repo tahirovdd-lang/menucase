@@ -1,0 +1,10 @@
+.git
+.env
+.dev.vars
+.dev.vars.*
+!.dev.vars.example
+.menu-data
+backups
+dist
+__pycache__
+*.pyc
