@@ -40,6 +40,8 @@ let category=Object.hasOwn(categories,selectedCategory) ? selectedCategory : 'fo
 let index = 0;
 let me;
 let restaurant;
+let categoryPhotos={};
+const dishDescription=item=>item?.descriptions?.[languageCode]?.trim() || item?.description || '';
 
 function element(tag,text,className) {
   const node = document.createElement(tag);
@@ -98,7 +100,7 @@ function updateSelection() {
   $('#next').hidden = index>=list.length-1;
   const details = $('#details');
   details.replaceChildren(element('h2',item?.name ?? t('empty')));
-  if (item) details.append(element('p',item.description),element('span',item.price,'price'));
+  if (item) details.append(element('p',dishDescription(item)),element('span',item.price,'price'));
 }
 function categoryUrl(group,section) {
   return menuUrl+(group==='food' && section ? '?section='+section : '?category='+group);
@@ -119,11 +121,11 @@ function draw() {
     filter.setAttribute('aria-pressed',String(key===category));
     filter.className='featured-category';
     filter.replaceChildren(element('span',t(key),'featured-category-label'));
-    const preview=items.find(item=>item.category===key && item.photo);
+    const preview=categoryPhotos[key] || items.find(item=>item.category===key && item.photo)?.photo;
     if (preview) {
       const circle=element('span','','featured-category-circle');
       const photo=element('img');
-      photo.src=preview.photo;
+      photo.src=preview;
       photo.alt='';
       photo.onerror=()=>circle.remove();
       circle.append(photo);
@@ -321,7 +323,7 @@ function showDish(item) {
   const copy=element('div','','dish-copy');
   const categoryName=sectionName(item.section) ?? t(item.category);
   copy.append(element('p',categoryName,'eyebrow'),element('h1',item.name));
-  if (item.description) copy.append(element('p',item.description));
+  if (dishDescription(item)) copy.append(element('p',dishDescription(item)));
   copy.append(element('span',item.price,'price'));
   const nutrition=dishNutrition(item.nutrition);
   if (nutrition) copy.append(nutrition);
@@ -874,6 +876,37 @@ async function manageMenu(venue,content) {
     return entry.photoId ? {...entry,photo:endpoint+'/photo/'+entry.photoId} : entry;
   }
   entries=entries.map(prepareEntry);
+  const coverEditor=element('section','','admin-category-photos');
+  coverEditor.append(element('h3','Фотографии категорий'),element('p','Загрузите обложки для кухни, напитков и алкоголя. JPG, PNG или WebP до 4 МБ.'));
+  for (const key of Object.keys(categories)) {
+    const row=element('div','','admin-toolbar');
+    const label=element('strong',t(key));
+    const preview=element('img');
+    preview.style.cssText='width:76px;height:76px;object-fit:cover;border-radius:50%';
+    const photoUrl='/api/restaurants/'+venue.slug+'/category-photo/'+key;
+    preview.src=photoUrl;
+    preview.onerror=()=>preview.hidden=true;
+    const file=element('input');
+    file.type='file';
+    file.accept='image/jpeg,image/png,image/webp';
+    file.setAttribute('aria-label','Фото категории '+t(key));
+    const save=button('Сохранить фото',async()=>{
+      if (!file.files?.[0]) throw new Error('Выберите фотографию.');
+      const data=new FormData();
+      data.append('photo',file.files[0]);
+      await request(endpoint+'/category-photo/'+key,{method:'POST',body:data});
+      preview.src=photoUrl+'?v='+Date.now();
+      preview.hidden=false;
+      status.textContent='Фото категории обновлено.';
+    });
+    const remove=button('Удалить фото',async()=>{
+      await request(endpoint+'/category-photo/'+key,{method:'DELETE'});
+      preview.hidden=true;
+      status.textContent='Фото категории удалено.';
+    },'quiet');
+    row.append(label,preview,file,save,remove);
+    coverEditor.append(row);
+  }
   const list=element('ul','','admin-items');
   const editor=element('section','','admin-editor');
   editor.hidden=true;
@@ -892,7 +925,7 @@ async function manageMenu(venue,content) {
   toolbar.append(filter);
   toolbar.append(search,add);
   const qr=element('div');
-  content.append(element('h2','Меню'),toolbar,editor,list,qr);
+  content.append(element('h2','Меню'),coverEditor,toolbar,editor,list,qr);
   filter.onchange=drawEntries;
   search.oninput=drawEntries;
   drawEntries();
@@ -932,11 +965,15 @@ async function manageMenu(venue,content) {
       categoryField,
       sectionField,
       field('Цена','price',{value:entry?.price,maxlength:32,placeholder:'45 000 сум'}),
-      field('Описание','description',{type:'textarea',value:entry?.description,maxlength:500,required:false}),
+      field('Описание · основной язык','description',{type:'textarea',value:entry?.description,maxlength:500,required:false}),
+      ...Object.entries(languages).filter(([code])=>code!=='ru').map(([code,lang])=>field('Описание · '+lang.name,'description-'+code,{type:'textarea',value:entry?.descriptions?.[code],maxlength:500,required:false})),
       nutritionEditor(entry),
       photoField,
       markerEditor(entry,photoField)
     ],async data=>{
+      const descriptions={};
+      for (const code of Object.keys(languages)) if (code!=='ru') descriptions[code]=String(data.get('description-'+code) ?? '');
+      data.set('descriptions',JSON.stringify(descriptions));
       const result=await request(endpoint+'/'+(entry?.id ?? 'new'),{method:'POST',body:data});
       const item=prepareEntry(result.item);
       entries=entry ? entries.map(current=>current.id===item.id ? item : current) : [...entries,item];
