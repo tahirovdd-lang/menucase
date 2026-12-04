@@ -948,7 +948,35 @@ async function manageMenu(venue,content) {
   search.placeholder='Найти позицию';
   search.setAttribute('aria-label','Поиск по названиям позиций');
   toolbar.append(filter);
-  toolbar.append(search,add);
+  const activeCodes=Object.keys(languages).filter(code=>code!=='ru');
+  const missing=entry=>activeCodes.some(code=>!entry.names?.[code]?.trim() ||
+    (entry.description?.trim() && !entry.descriptions?.[code]?.trim()));
+  const repair=button('Доперевести всё меню',async()=>{
+    const pending=entries.filter(missing);
+    if(!pending.length) {status.textContent='Все переводы уже заполнены.';return;}
+    if(!editor.hidden) {status.textContent='Сначала сохраните или закройте редактирование блюда.';return;}
+    repair.disabled=true;
+    add.disabled=true;
+    list.inert=true;
+    let added=0;
+    try {
+      for(let index=0;index<pending.length;index++) {
+        status.textContent='Перевод меню: '+(index+1)+' из '+pending.length+'…';
+        const result=await request(endpoint+'/translate-missing',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:pending[index].id})});
+        added+=result.added;
+        entries=entries.map(entry=>entry.id===result.item.id?prepareEntry(result.item):entry);
+      }
+      status.textContent=entries.some(missing)
+        ? (added?'Переводы сохранены. Часть переводов пока недоступна.':'Автоперевод временно недоступен. Повторите позже.')
+        : 'Все переводы меню готовы и сохранены.';
+    } finally {
+      repair.disabled=false;
+      add.disabled=false;
+      list.inert=false;
+      drawEntries();
+    }
+  });
+  toolbar.append(search,add,repair);
   const qr=element('div');
   content.append(element('h2','Меню'),coverEditor,toolbar,editor,list,qr);
   filter.onchange=drawEntries;
@@ -1020,30 +1048,22 @@ async function manageMenu(venue,content) {
       translate.disabled=true;
       translate.textContent='Переводим…';
       try {
-        const tasks=[{text:name,prefix:'name-'}];
-        if(description) tasks.push({text:description,prefix:'description-'});
-        const results=await Promise.all(tasks.map(async task=>({
-          ...task,
-          result:await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:task.text})})
-        })));
-        const activeCodes=Object.keys(languages).filter(code=>code!=='ru');
-        const translated=new Set();
-        for(const {prefix,result} of results) {
-          for(const [code,value] of Object.entries(result.descriptions ?? {})) {
+        const result=await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({name,description})});
+        for(const [prefix,values] of [['name-',result.names],['description-',result.descriptions]]) {
+          for(const [code,value] of Object.entries(values ?? {})) {
             if(!activeCodes.includes(code)) continue;
             const input=fields.elements.namedItem(prefix+code);
-            if(input) {
-              input.value=value;
-              translated.add(code);
-            }
+            if(input) input.value=value;
           }
         }
-        const count=translated.size;
-        status.textContent=count===activeCodes.length
+        const complete=activeCodes.every(code=>result.names?.[code] &&
+          (!description || result.descriptions?.[code]));
+        const any=Object.keys(result.names ?? {}).length || Object.keys(result.descriptions ?? {}).length;
+        status.textContent=complete
           ? 'Переводы готовы. Проверьте и сохраните блюдо.'
-          : count>0
-            ? 'Переведено '+count+' из '+activeCodes.length+' языков. Остальные можно заполнить вручную.'
-            : 'Автоперевод временно недоступен. Можно заполнить переводы вручную.';
+          : any
+            ? 'Часть переводов готова. Проверьте и сохраните блюдо.'
+            : 'Автоперевод временно недоступен.';
       } finally {
         translate.disabled=false;
         translate.textContent='Перевести название и описание на все языки';

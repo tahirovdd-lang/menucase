@@ -84,6 +84,137 @@ async function photoInfo(file) {
   return '';
 }
 
+
+const translationCodes=['uz','en','tg','tr','zh','es'];
+let memoryCooldownUntil=0;
+
+function decodeTranslation(value) {
+  return value.replace(/&(#x[0-9a-f]+|#\d+|quot|apos|amp|lt|gt);/gi,(whole,entity)=>{
+    const named={quot:'"',apos:"'",amp:'&',lt:'<',gt:'>'};
+    if (entity[0]!=='#') return named[entity.toLowerCase()] ?? whole;
+    const number=entity[1].toLowerCase()==='x' ? parseInt(entity.slice(2),16) : Number(entity.slice(1));
+    return number>=0 && number<=0x10ffff && !(number>=0xd800 && number<=0xdfff) ? String.fromCodePoint(number) : whole;
+  }).trim();
+}
+
+function validTranslation(value,limit) {
+  return typeof value==='string' && !!value.trim() && value.length<=limit &&
+    !/MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR|QUOTA EXCEEDED|YOU USED ALL AVAILABLE FREE TRANSLATIONS/i.test(value);
+}
+
+function translationChunks(source) {
+  const chunks=[];
+  let remaining=source;
+  while (encoder.encode(remaining).length>450) {
+    let part='';
+    for (const character of remaining) {
+      if (encoder.encode(part+character).length>450) break;
+      part+=character;
+    }
+    const boundary=part.search(/\s+\S*$/);
+    if (boundary>0) part=part.slice(0,boundary);
+    chunks.push(part.trim());
+    remaining=remaining.slice(part.length).trimStart();
+  }
+  if (remaining) chunks.push(remaining);
+  return chunks;
+}
+
+async function memoryTranslation(source,target,env) {
+  if (Date.now()<memoryCooldownUntil) throw new Error('Translation temporarily unavailable');
+  const parts=[];
+  for(const part of translationChunks(source)) {
+    const url=new URL('https://api.mymemory.translated.net/get');
+    url.searchParams.set('q',part);
+    url.searchParams.set('langpair','ru|'+target);
+    const contact=String(env.TRANSLATION_CONTACT_EMAIL ?? '').trim();
+    if(contact) url.searchParams.set('de',contact);
+    let response;
+    try {
+      response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(4500)});
+    } catch (issue) {
+      memoryCooldownUntil=Date.now()+60000;
+      throw issue;
+    }
+    if(response.status===429) {
+      memoryCooldownUntil=Date.now()+300000;
+      throw new Error('Translation temporarily unavailable');
+    }
+    if(!response.ok) throw new Error('Translation unavailable');
+    const result=await response.json();
+    const translated=result?.responseData?.translatedText;
+    if(Number(result?.responseStatus)===429 || /MYMEMORY WARNING|QUOTA EXCEEDED|YOU USED ALL AVAILABLE FREE TRANSLATIONS/i.test(String(translated ?? ''))) {
+      memoryCooldownUntil=Date.now()+300000;
+      throw new Error('Translation temporarily unavailable');
+    }
+    if(Number(result?.responseStatus)!==200 || !validTranslation(translated,10000)) throw new Error('Translation unavailable');
+    parts.push(decodeTranslation(translated));
+  }
+  return parts.join(' ');
+}
+
+async function googleTranslations(sources,target,env) {
+  const key=String(env.GOOGLE_TRANSLATE_API_KEY ?? '').trim();
+  if (!key) return [];
+  const response=await fetch('https://translation.googleapis.com/language/translate/v2',{
+    method:'POST',headers:{'Content-Type':'application/json','X-Goog-Api-Key':key},
+    body:JSON.stringify({q:sources,source:'ru',target:target==='zh'?'zh-CN':target,format:'text'}),
+    signal:AbortSignal.timeout(8000)
+  });
+  if(!response.ok) throw new Error('Translation unavailable');
+  const values=(await response.json())?.data?.translations;
+  if(!Array.isArray(values) || values.length!==sources.length) throw new Error('Translation unavailable');
+  return values.map(value=>typeof value?.translatedText==='string'?decodeTranslation(value.translatedText):'');
+}
+
+// Translate only requested fields, preserve successful results, and cache by source and language.
+async function translateMenuFields(env,slug,fields,existing={}) {
+  const result=Object.fromEntries(Object.keys(fields).map(field=>[field,{}]));
+  const keySet=Object.keys(fields);
+  const bucket=env.BUCKET;
+  // Google requests can run in parallel. MyMemory requests are kept sequential below.
+  const pending=await Promise.all(translationCodes.map(async target=>{
+    const jobs=[];
+    for(const field of keySet) {
+      const {source,limit}=fields[field];
+      if(!source || existing[field]?.[target]?.trim()) continue;
+      const cacheKey='translation/'+slug+'/'+await hash(JSON.stringify(['v1',target,source]));
+      let cached;
+      try {cached=await read(bucket,cacheKey);} catch {}
+      if(validTranslation(cached?.value,limit)) result[field][target]=cached.value;
+      else jobs.push({field,source,limit,cacheKey});
+    }
+    return {target,jobs};
+  }));
+  async function accept(target,job,value) {
+    if(!validTranslation(value,job.limit)) return false;
+    result[job.field][target]=value;
+    try {await write(bucket,job.cacheKey,{value});} catch {}
+    return true;
+  }
+  if(String(env.GOOGLE_TRANSLATE_API_KEY ?? '').trim()) {
+    await Promise.all(pending.map(async ({target,jobs})=>{
+      if(!jobs.length) return;
+      try {
+        const values=await googleTranslations(jobs.map(job=>job.source),target,env);
+        await Promise.all(jobs.map((job,index)=>accept(target,job,values[index])));
+      } catch {}
+    }));
+  }
+  for(const {target,jobs} of pending) {
+    for(const job of jobs) {
+      if(result[job.field][target] || Date.now()<memoryCooldownUntil) continue;
+      try {await accept(target,job,await memoryTranslation(job.source,target,env));} catch {}
+    }
+  }
+  return result;
+}
+
+function missingMenuTranslations(item) {
+  return translationCodes.reduce((count,code)=>count+(!item.names?.[code]?.trim()?1:0)+
+    (item.description?.trim() && !item.descriptions?.[code]?.trim()?1:0),0);
+}
+
 async function menuItems(bucket,prefix) {
   return (await all(bucket,prefix)).sort((a,b)=>a.created-b.created);
 }
@@ -335,7 +466,7 @@ async function api(request, url, env, sections) {
         return error('Для удаления подтвердите точное название и адрес ресторана.',400);
       // Delete associated content first; leave restaurant record if cleanup fails,
       // so an interrupted operation can be retried by the system administrator.
-      for (const prefix of ['item/'+body.slug+'/','photo/'+body.slug+'/','category-photo/'+body.slug+'/','billing/'+body.slug+'/']) {
+      for (const prefix of ['item/'+body.slug+'/','photo/'+body.slug+'/','category-photo/'+body.slug+'/','billing/'+body.slug+'/','translation/'+body.slug+'/']) {
         let cursor;
         do {
           const page=await bucket.list({prefix,limit:1000,cursor});
@@ -430,49 +561,39 @@ async function api(request, url, env, sections) {
   const existingId=idValid(action ?? '');
   if (method==='POST' && action==='translate') {
     const body=await request.json();
-    const source=String(body.text ?? '').trim();
-    if (!source || source.length>500) return error('Введите описание до 500 символов.');
-    const codes=['uz','en','tg','tr','zh','es'];
-    const descriptions={};
-    const failed=[];
-    const failureReasons={};
-    const contact=String(env.TRANSLATION_CONTACT_EMAIL ?? '').trim();
-    const utf8=new TextEncoder();
-    // MyMemory limits each q to 500 UTF-8 bytes. Split on character boundaries.
-    const chunks=[];
-    let chunk='';
-    for (const char of source) {
-      if (utf8.encode(chunk+char).length>450) {if(chunk)chunks.push(chunk);chunk=char;}
-      else chunk+=char;
+    // Retain compatibility with the previous one-text request.
+    if (typeof body.text==='string') {
+      const source=body.text.trim();
+      if (!source || source.length>500) return error('Введите текст до 500 символов.');
+      const {descriptions}=await translateMenuFields(env,slug,{descriptions:{source,limit:500}});
+      return json({descriptions,failed:translationCodes.filter(code=>!descriptions[code])});
     }
-    if(chunk)chunks.push(chunk);
-    // A shared upstream quota must not trigger 19 more rejected requests.
-    let rateLimited=false;
-    const translateOne=async target=>{
-      if(rateLimited){failed.push(target);failureReasons[target]='Лимит MyMemory (HTTP 429)';return;}
-      try {
-        const parts=[];
-        for(const part of chunks){
-          const url=new URL('https://api.mymemory.translated.net/get');
-          url.searchParams.set('q',part);
-          url.searchParams.set('langpair','ru|'+target);
-          if(contact) url.searchParams.set('de',contact);
-          const response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(8000)});
-          if(response.status===429){rateLimited=true;throw new Error('Лимит MyMemory (HTTP 429)');}
-          if(!response.ok) throw new Error('HTTP '+response.status);
-          const result=await response.json();
-          const translated=result?.responseData?.translatedText;
-          if(Number(result?.responseStatus)===429){rateLimited=true;throw new Error('Лимит MyMemory (HTTP 429)');}
-          if(Number(result?.responseStatus)!==200 || typeof translated!=='string' || !translated.trim() ||
-            /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR|QUOTA EXCEEDED/i.test(translated))
-            throw new Error(String(result?.responseDetails || translated || 'Нет перевода').slice(0,150));
-          parts.push(translated.replace(/&#(\\d+);/g,(_,number)=>String.fromCodePoint(Number(number))).replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>'));
-        }
-        descriptions[target]=parts.join('');
-      }catch(issue){failed.push(target);failureReasons[target]=issue?.name==='TimeoutError'?'Время ожидания истекло':String(issue?.message || issue).slice(0,150);}
-    };
-    for(const target of codes) await translateOne(target);
-    return json({descriptions,failed,failureReasons,provider:'MyMemory'});
+    const name=typeof body.name==='string' ? body.name.trim() : '';
+    const description=typeof body.description==='string' ? body.description.trim() : '';
+    if(!name || name.length>100 || description.length>500) return error('Проверьте название и описание.');
+    const translated=await translateMenuFields(env,slug,{
+      names:{source:name,limit:100}, descriptions:{source:description,limit:500}
+    });
+    return json(translated);
+  }
+  if (method==='POST' && action==='translate-missing') {
+    const body=await request.json();
+    if(!idValid(body.id ?? '')) return error('Позиция не найдена.',404);
+    const key=prefix+body.id;
+    const stored=await bucket.get(key);
+    if(!stored) return error('Позиция не найдена.',404);
+    const item=await stored.json();
+    const before=missingMenuTranslations(item);
+    if(!before) return json({item,added:0,remaining:0});
+    const translated=await translateMenuFields(env,slug,{
+      names:{source:item.name,limit:100}, descriptions:{source:item.description || '',limit:500}
+    },{names:item.names,descriptions:item.descriptions});
+    const updated={...item,names:{...item.names,...translated.names},descriptions:{...item.descriptions,...translated.descriptions}};
+    const remaining=missingMenuTranslations(updated);
+    if(remaining===before) return json({item,added:0,remaining});
+    const saved=await bucket.put(key,JSON.stringify(updated),{onlyIf:{etagMatches:stored.etag}});
+    if(!saved) return error('Позиция изменилась. Повторите перевод.',409);
+    return json({item:updated,added:before-remaining,remaining});
   }
   if (method === 'POST' && (action === 'new' || existingId)) {
     if (Number(request.headers.get('Content-Length')) > 4400000) return error('Фото должно весить до 4 МБ.',413);
