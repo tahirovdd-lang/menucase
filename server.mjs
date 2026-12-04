@@ -424,7 +424,9 @@ async function api(request, url, env, sections) {
       else chunk+=char;
     }
     if(chunk)chunks.push(chunk);
-    for (const target of codes) {
+    // Translate in small concurrent batches: sequential requests for 19 languages can
+    // exceed BotHost's reverse-proxy timeout and appear as a broken button.
+    const translateOne=async target=>{
       try {
         const parts=[];
         for (const part of chunks) {
@@ -432,18 +434,19 @@ async function api(request, url, env, sections) {
           url.searchParams.set('q',part);
           url.searchParams.set('langpair','ru|'+target);
           if (contact) url.searchParams.set('de',contact);
-          const response=await fetch(url,{headers:{Accept:'application/json'}});
+          const response=await fetch(url,{headers:{Accept:'application/json'},signal:AbortSignal.timeout(9000)});
           if (!response.ok) throw new Error('HTTP '+response.status);
           const result=await response.json();
           const translated=result?.responseData?.translatedText;
           if (Number(result?.responseStatus)!==200 || typeof translated!=='string' || !translated.trim() ||
-              /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR/i.test(translated)) throw new Error('Нет перевода');
+              /MYMEMORY WARNING|QUERY LENGTH LIMIT|INVALID LANGUAGE PAIR|QUOTA EXCEEDED/i.test(translated)) throw new Error('Нет перевода');
           parts.push(translated.replace(/&#(\\d+);/g,(_,number)=>String.fromCodePoint(Number(number))).replace(/&quot;/g,'"').replace(/&amp;/g,'&').replace(/&lt;/g,'<').replace(/&gt;/g,'>'));
         }
         descriptions[target]=parts.join('');
-      } catch {
-        failed.push(target);
-      }
+      } catch {failed.push(target);}
+    };
+    for(let offset=0;offset<codes.length;offset+=5) {
+      await Promise.all(codes.slice(offset,offset+5).map(translateOne));
     }
     return json({descriptions,failed,provider:'MyMemory'});
   }
