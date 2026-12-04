@@ -213,3 +213,9 @@ form{display:grid;gap:12px;margin:1rem 0}label{display:grid;gap:.35rem;color:var
 .admin-restaurant-heading .admin-restaurant-logo[hidden]{display:none}
 .admin-restaurant-heading:has(.admin-restaurant-logo[hidden]) #admin-title{grid-column:1 / -1}
 @media(max-width:600px){.admin-restaurant-heading{column-gap:12px}.admin-restaurant-heading .admin-restaurant-logo{width:69px;height:69px}}
+
+/* Keep language translations out of the primary dish editing flow. */
+.translation-fields{border:1px solid rgba(180,195,165,.26);border-radius:12px;padding:10px 14px;margin:8px 0;min-width:0}
+.translation-fields summary{cursor:pointer;font-weight:650;color:#d5ee91;list-style-position:inside;padding:5px 0}
+.translation-fields[open] summary{margin-bottom:14px}
+.translation-fields > label{margin-top:10px}
