@@ -51,13 +51,18 @@ const port=Number(process.env.PORT ?? process.env.MENU_PORT ?? 4173);
 const origin='http://127.0.0.1:'+port;
 createServer(async (incoming,outgoing)=>{
   try {
-    // BotHost terminates HTTPS at Traefik and forwards HTTP to this container.
-    // Reconstruct the public origin so the API's same-origin CSRF check and
-    // Secure session cookies match what the browser actually uses.
+    // Use the explicitly configured public URL as the canonical origin.
+    // Some BotHost proxies omit x-forwarded-proto even though the browser uses HTTPS.
+    const configuredSite=String(process.env.MENUCASE_SITE_URL ?? '').trim();
+    let publicOrigin='';
+    try {
+      const site=new URL(configuredSite);
+      if (site.protocol==='https:' || site.protocol==='http:') publicOrigin=site.origin;
+    } catch {}
     const forwardedProto=String(incoming.headers['x-forwarded-proto'] ?? '').split(',')[0].trim();
-    const publicHost=String(incoming.headers.host ?? '').trim();
-    const isProxyHttps=forwardedProto==='https' && /^[a-z0-9.-]+(?::[0-9]{1,5})?$/i.test(publicHost);
-    const requestOrigin=isProxyHttps ? 'https://'+publicHost : origin;
+    const publicHost=String(incoming.headers['x-forwarded-host'] ?? incoming.headers.host ?? '').split(',')[0].trim();
+    const trustedHost=/^[a-z0-9.-]+(?::[0-9]{1,5})?$/i.test(publicHost);
+    const requestOrigin=publicOrigin || (trustedHost && forwardedProto==='https' ? 'https://'+publicHost : origin);
     const url=new URL(incoming.url,requestOrigin);
     if (url.origin!==requestOrigin) {outgoing.writeHead(400).end();return;}
     const init={method:incoming.method,headers:incoming.headers};
