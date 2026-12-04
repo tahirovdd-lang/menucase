@@ -1,0 +1,11 @@
+# Copy to .dev.vars for local Worker development. Do not commit .dev.vars.
+# Enter the system administrator's verified account values locally or in hosting secrets.
+OWNER_GMAIL=your-admin@gmail.com
+OWNER_TELEGRAM_ID=123456789
+
+# Optional until Google and Telegram login are configured:
+GOOGLE_CLIENT_ID=
+GOOGLE_CLIENT_SECRET=
+MENUCASE_TELEGRAM_BOT_USERNAME=
+TELEGRAM_ADMIN_CHAT_ID=
+REGISTRATION_BOT_PUBLIC_KEY=
