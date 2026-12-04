@@ -1014,22 +1014,24 @@ async function manageMenu(venue,content) {
           ...task,
           result:await request(endpoint+'/translate',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({text:task.text})})
         })));
-        const failures=new Set();
-        const reasons={};
+        const activeCodes=Object.keys(languages).filter(code=>code!=='ru');
+        const translated=new Set();
         for(const {prefix,result} of results) {
-          for(const [code,value] of Object.entries(result.descriptions)) {
+          for(const [code,value] of Object.entries(result.descriptions ?? {})) {
+            if(!activeCodes.includes(code)) continue;
             const input=fields.elements.namedItem(prefix+code);
-            if(input) input.value=value;
-          }
-          for(const code of result.failed ?? []) {
-            failures.add(code);
-            if(result.failureReasons?.[code]) reasons[code]=result.failureReasons[code];
+            if(input) {
+              input.value=value;
+              translated.add(code);
+            }
           }
         }
-        const reasonText=[...new Set(Object.values(reasons))].slice(0,3).join('; ');
-        status.textContent=failures.size
-          ? 'Переведено частично ('+(19-failures.size)+'/19). Не удалось: '+[...failures].join(', ')+'. Причина: '+(reasonText || 'Сервис не ответил')+'.'
-          : 'Названия и описания переведены. Проверьте и сохраните блюдо.';
+        const count=translated.size;
+        status.textContent=count===activeCodes.length
+          ? 'Переводы готовы. Проверьте и сохраните блюдо.'
+          : count>0
+            ? 'Переведено '+count+' из '+activeCodes.length+' языков. Остальные можно заполнить вручную.'
+            : 'Автоперевод временно недоступен. Можно заполнить переводы вручную.';
       } finally {
         translate.disabled=false;
         translate.textContent='Перевести название и описание на все языки';
