@@ -16,15 +16,20 @@ export const languages = {
   zh: language('简体中文','语言|管理后台|添加标志|更换标志|示例菜单|我们的|电子菜单|菜品|饮品|酒类|菜单分类|菜单展示|上一项|下一项|打开|返回菜单|标注配料的照片|配料|此分类暂无内容|未找到该项目|关闭|使用 Google 登录|退出登录|所有管理面板|打开管理面板|打开菜单|标志'),
 };
 
-const sectionKeys='hot grill soups salads cold-starters hot-starters pizza sides toppings dairy desserts'.split(' ');
+export const sectionCategories={
+  food:'hot grill soups salads cold-starters hot-starters pizza sides toppings dairy desserts'.split(' '),
+  drinks:'tea coffee water soft-drinks lemonades juices smoothies milkshakes mocktails other-drinks'.split(' '),
+  alcohol:'beer wine sparkling-wine vodka cognac-brandy whiskey rum gin tequila liqueurs vermouth cocktails other-alcohol'.split(' ')
+};
+const sectionKeys=Object.values(sectionCategories).flat();
 const sectionLabels={
-  ru:'Горячие блюда|Блюда на мангале|Супы|Салаты|Холодные закуски|Горячие закуски|Пицца|Гарниры|Топинги|Молочные продукты|Десерты',
-  uz:'Issiq taomlar|Mangaldagi taomlar|Shoʻrvalar|Salatlar|Sovuq gazaklar|Issiq gazaklar|Pitsa|Garnirlar|Toppinglar|Sut mahsulotlari|Shirinliklar',
-  en:'Hot dishes|Grilled dishes|Soups|Salads|Cold starters|Hot starters|Pizza|Side dishes|Toppings|Dairy products|Desserts',
-  es:'Platos calientes|Platos a la parrilla|Sopas|Ensaladas|Entrantes fríos|Entrantes calientes|Pizza|Guarniciones|Extras|Lácteos|Postres',
-  tr:'Sıcak yemekler|Izgaralar|Çorbalar|Salatalar|Soğuk başlangıçlar|Sıcak başlangıçlar|Pizza|Garnitürler|Ek malzemeler|Süt ürünleri|Tatlılar',
-  tg:'Таомҳои гарм|Таомҳои мангалӣ|Шӯрбоҳо|Хӯришҳо|Газакҳои хунук|Газакҳои гарм|Питса|Гарнирҳо|Иловаҳо|Маҳсулоти ширӣ|Шириниҳо',
-  zh:'热菜|烧烤|汤品|沙拉|冷前菜|热前菜|披萨|配菜|加料|乳制品|甜点',
+  ru:'Горячие блюда|Блюда на мангале|Супы|Салаты|Холодные закуски|Горячие закуски|Пицца|Гарниры|Топинги|Молочные продукты|Десерты|Чай|Кофе|Вода|Газированные напитки|Лимонады|Соки и фреши|Смузи|Молочные коктейли|Безалкогольные коктейли|Другие напитки|Пиво|Вино|Игристое вино|Водка|Коньяк и бренди|Виски|Ром|Джин|Текила|Ликёры|Вермут|Алкогольные коктейли|Другой алкоголь',
+  uz:'Issiq taomlar|Mangaldagi taomlar|Shoʻrvalar|Salatlar|Sovuq gazaklar|Issiq gazaklar|Pitsa|Garnirlar|Toppinglar|Sut mahsulotlari|Shirinliklar|Choy|Qahva|Suv|Gazlangan ichimliklar|Limonadlar|Sharbatlar va yangi siqilgan sharbatlar|Smuzilar|Sutli kokteyllar|Alkogolsiz kokteyllar|Boshqa ichimliklar|Pivo|Vino|Koʻpiklanadigan vino|Aroq|Konyak va brendi|Viski|Rom|Jin|Tekila|Likyorlar|Vermut|Alkogolli kokteyllar|Boshqa alkogolli ichimliklar',
+  en:'Hot dishes|Grilled dishes|Soups|Salads|Cold starters|Hot starters|Pizza|Side dishes|Toppings|Dairy products|Desserts|Tea|Coffee|Water|Soft drinks|Lemonades|Juices and fresh juices|Smoothies|Milkshakes|Mocktails|Other drinks|Beer|Wine|Sparkling wine|Vodka|Cognac and brandy|Whiskey|Rum|Gin|Tequila|Liqueurs|Vermouth|Alcoholic cocktails|Other alcoholic drinks',
+  es:'Platos calientes|Platos a la parrilla|Sopas|Ensaladas|Entrantes fríos|Entrantes calientes|Pizza|Guarniciones|Extras|Lácteos|Postres|Té|Café|Agua|Refrescos|Limonadas|Zumos y jugos naturales|Batidos de frutas|Batidos de leche|Cócteles sin alcohol|Otras bebidas|Cerveza|Vino|Vino espumoso|Vodka|Coñac y brandy|Whisky|Ron|Ginebra|Tequila|Licores|Vermut|Cócteles con alcohol|Otras bebidas alcohólicas',
+  tr:'Sıcak yemekler|Izgaralar|Çorbalar|Salatalar|Soğuk başlangıçlar|Sıcak başlangıçlar|Pizza|Garnitürler|Ek malzemeler|Süt ürünleri|Tatlılar|Çay|Kahve|Su|Gazlı içecekler|Limonatalar|Meyve suları ve taze sıkılmış meyve suları|Smoothieler|Milkshake çeşitleri|Alkolsüz kokteyller|Diğer içecekler|Bira|Şarap|Köpüklü şarap|Votka|Konyak ve brendi|Viski|Rom|Cin|Tekila|Likörler|Vermut|Alkollü kokteyller|Diğer alkollü içecekler',
+  tg:'Таомҳои гарм|Таомҳои мангалӣ|Шӯрбоҳо|Хӯришҳо|Газакҳои хунук|Газакҳои гарм|Питса|Гарнирҳо|Иловаҳо|Маҳсулоти ширӣ|Шириниҳо|Чой|Қаҳва|Об|Нӯшокиҳои газдор|Лимонадҳо|Шарбатҳо ва афшураҳои тару тоза|Смузиҳо|Коктейлҳои ширӣ|Коктейлҳои беалкогол|Дигар нӯшокиҳо|Пиво|Шароб|Шароби газдор|Арақ|Коняк ва бренди|Виски|Ром|Ҷин|Текила|Ликёрҳо|Вермут|Коктейлҳои спиртӣ|Дигар нӯшокиҳои спиртӣ',
+  zh:'热菜|烧烤|汤品|沙拉|冷前菜|热前菜|披萨|配菜|加料|乳制品|甜点|茶|咖啡|水|碳酸饮料|柠檬饮料|果汁和鲜榨果汁|果昔|奶昔|无酒精鸡尾酒|其他饮品|啤酒|葡萄酒|起泡酒|伏特加|干邑和白兰地|威士忌|朗姆酒|金酒|龙舌兰酒|利口酒|味美思|含酒精鸡尾酒|其他酒类',
 };
 
 export const sectionTranslations=Object.fromEntries(Object.entries(sectionLabels).map(([code,labels])=>{
@@ -42,3 +47,4 @@ export const nutritionLabels={
   tg:['Арзиши ғизоӣ','Калория','Сафедаҳо','Равғанҳо','Карбогидратҳо','ккал'],
   zh:['营养成分','热量','蛋白质','脂肪','碳水化合物','千卡'],
 };
+

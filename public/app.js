@@ -1,4 +1,4 @@
-import {languages,nutritionLabels,sectionTranslations} from './languages.js';
+import {languages,nutritionLabels,sectionTranslations,sectionCategories} from './languages.js';
 import {flags} from './flags.js';
 import {qrMatrix} from './qr-encoder.js';
 
@@ -11,7 +11,7 @@ const dishId = slug ? restaurantDish : '';
 const adminPage=route==='admin';
 const menuUrl = slug ? '/r/'+slug : '/';
 const categories = {food:true,drinks:true,alcohol:true};
-const foodSections=Object.keys(sectionTranslations.ru);
+const sectionsFor=group=>sectionCategories[group]??[];
 const selector = $('#language');
 const languageKey = 'na-stole-language';
 let languageCode = 'ru';
@@ -33,10 +33,11 @@ for (const [code,language] of Object.entries(languages)) {
 }
 const menuParams=new URLSearchParams(location.search);
 const requestedSection=menuParams.get('section');
-let foodSection=foodSections.includes(requestedSection) ? requestedSection : null;
 let items=[];
 const selectedCategory=menuParams.get('category');
-let category=Object.hasOwn(categories,selectedCategory) ? selectedCategory : 'food';
+const inferredCategory=Object.keys(categories).find(group=>sectionsFor(group).includes(requestedSection));
+let category=Object.hasOwn(categories,selectedCategory) ? selectedCategory : (inferredCategory??'food');
+let selectedSection=sectionsFor(category).includes(requestedSection) ? requestedSection : null;
 let index = 0;
 let me;
 let restaurant;
@@ -83,7 +84,7 @@ async function attempt(run) {
   catch (error) { status.textContent = error.message; }
 }
 const visibleItems = () => items.filter(item=>item.category===category &&
-  (category!=='food' || !foodSection || item.section===foodSection));
+  (!selectedSection || item.section===selectedSection));
 function updateSelection() {
   const list = visibleItems();
   [...$('#rail').children].forEach((node,i) => {
@@ -105,7 +106,10 @@ function updateSelection() {
   if (item) details.append(element('p',dishDescription(item)),element('span',item.price,'price'));
 }
 function categoryUrl(group,section) {
-  return menuUrl+(group==='food' && section ? '?section='+section : '?category='+group);
+  const params=new URLSearchParams();
+  if(group!=='food' || !section) params.set('category',group);
+  if(section && sectionsFor(group).includes(section)) params.set('section',section);
+  return menuUrl+'?'+params;
 }
 
 function draw() {
@@ -114,7 +118,7 @@ function draw() {
     const filter=button(t(key),()=>{
       if (key===category) return;
       category=key;
-      foodSection=null;
+      selectedSection=null;
       index=0;
       history.replaceState(null,'',categoryUrl(key));
       draw();
@@ -136,17 +140,17 @@ function draw() {
     return filter;
   }));
   const subcategories=$('#subcategories');
-  const sections=category==='food' ? foodSections.filter(section=>items.some(item=>item.category==='food' && item.section===section)) : [];
+  const sections=sectionsFor(category).filter(section=>items.some(item=>item.category===category && item.section===section));
   subcategories.hidden=!sections.length;
   subcategories.replaceChildren(...sections.map(section=>{
     const filter=button(sectionName(section),()=>{
-      foodSection=section===foodSection ? null : section;
+      selectedSection=section===selectedSection ? null : section;
       index=0;
-      history.replaceState(null,'',categoryUrl(category,foodSection));
+      history.replaceState(null,'',categoryUrl(category,selectedSection));
       draw();
       subcategories.children[sections.indexOf(section)]?.focus({preventScroll:true});
     });
-    filter.setAttribute('aria-pressed',String(foodSection===section));
+    filter.setAttribute('aria-pressed',String(selectedSection===section));
     return filter;
   }));
   const visible=visibleItems();
@@ -983,22 +987,20 @@ async function manageMenu(venue,content) {
     const sectionField=element('label','Подкатегория');
     const sectionSelect=element('select');
     sectionSelect.name='section';
-    const noSection=element('option','Без подкатегории');
-    noSection.value='';
-    sectionSelect.append(noSection);
-    for (const section of foodSections) {
-      const option=element('option',sectionName(section));
-      option.value=section;
-      sectionSelect.append(option);
-    }
     sectionField.append(sectionSelect);
-    sectionSelect.value=entry?.section ?? '';
-    function updateSectionField() {
-      sectionField.hidden=select.value!=='food';
-      sectionSelect.disabled=sectionField.hidden;
+    function updateSectionField(preferred='') {
+      const noSection=element('option','Без подкатегории');
+      noSection.value='';
+      sectionSelect.replaceChildren(noSection);
+      for(const section of sectionsFor(select.value)) {
+        const option=element('option',sectionName(section));
+        option.value=section;
+        sectionSelect.append(option);
+      }
+      sectionSelect.value=sectionsFor(select.value).includes(preferred)?preferred:'';
     }
-    updateSectionField();
-    select.addEventListener('change',updateSectionField);
+    updateSectionField(entry?.section ?? '');
+    select.addEventListener('change',()=>updateSectionField());
     const photoField=field('Фото · JPG, PNG или WebP до 4 МБ','photo',{type:'file',required:false});
     const fields=form('Сохранить',[
       field('Название · русский','name',{value:entry?.name,maxlength:100}),

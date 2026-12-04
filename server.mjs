@@ -825,8 +825,9 @@ async function api(request, url, env, sections) {
       descriptions[code]=value.trim();
     }
     const category = form.get('category');
-    const section = category==='food' ? form.get('section') : '';
-    if (section && !sections.has(section)) return error('Выберите подкатегорию блюда.');
+    if (!['food','drinks','alcohol'].includes(category)) return error('Выберите категорию.');
+    const section = form.get('section') ?? '';
+    if (section && !sections[category].has(section)) return error('Выберите подкатегорию выбранной категории.');
     const price = String(form.get('price') ?? '').trim();
     const markers = JSON.parse(String(form.get('markers') ?? '[]'));
     if (!Array.isArray(markers) || markers.length > 12 || markers.some(marker =>
@@ -914,7 +915,8 @@ async function api(request, url, env, sections) {
 }
 
 export function app(assets,sectionIds) {
-  const sections=new Set(sectionIds);
+  const groups=Array.isArray(sectionIds)?{food:sectionIds,drinks:[],alcohol:[]}:sectionIds;
+  const sections=Object.fromEntries(['food','drinks','alcohol'].map(group=>[group,new Set(groups?.[group]??[])]));
   return {migrateMenuContent:env=>migrateMenuContent(env),processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
     const url = new URL(request.url);
     try {

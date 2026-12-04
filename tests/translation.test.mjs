@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {app} from '../server.mjs';
+import {sectionCategories,sectionTranslations,languages} from '../public/languages.js';
 
 const codes=['uz','en','tg','tr','zh','es'];
 const origin='https://menu.test';
@@ -10,7 +11,7 @@ const token='a'.repeat(64);
 const id='c0f7f861-2e37-4c55-82fb-a1ec64338164';
 const words={uz:'Salat',en:'Salad',tg:'Хӯриш',tr:'Salata',zh:'沙拉',es:'Ensalada'};
 
-function fixture() {
+function fixture(sectionIds=[]) {
   const records=new Map();
   let revision=0;
   const bucket={
@@ -28,7 +29,7 @@ function fixture() {
     async delete(key){records.delete(key);},
     async list({prefix}) {return {objects:[...records.keys()].filter(key=>key.startsWith(prefix)).map(key=>({key}))};}
   };
-  const worker=app({},[]);
+  const worker=app({},sectionIds);
   let calls=0;
   let ready=true;
   const env={BUCKET:bucket,TRANSLATOR_READY:()=>ready,LOCAL_TRANSLATE:async (texts,target)=>{
@@ -220,4 +221,31 @@ test('full descriptions and unknown markers are repaired through local model bat
     assert.equal(saved.markers[i].name,labels[i]);
     for(const code of codes) assert.equal(saved.markers[i].names[code],outputs[code][i+1]);
   }
+});
+
+test('drink and alcohol subcategories are localized and saved without modifying existing menu data',async()=>{
+  const ids=Object.values(sectionCategories).flat();
+  assert.equal(new Set(ids).size,ids.length);
+  for(const lang of Object.keys(languages)) for(const section of ids) assert.ok(sectionTranslations[lang][section]);
+  const f=fixture(sectionCategories);
+  const drink=await f.save({name:'Чай',category:'drinks',section:'tea',description:''});
+  assert.equal(drink.status,201);
+  const {item:tea}=await drink.json();
+  assert.equal(tea.section,'tea');
+  assert.equal(tea.category,'drinks');
+  const wine=await f.save({name:'Вино',category:'alcohol',section:'wine',description:''});
+  assert.equal(wine.status,201);
+  const {item:alcohol}=await wine.json();
+  assert.equal(alcohol.section,'wine');
+  assert.equal((await f.save({name:'Чай',category:'drinks',section:'wine'},tea.id)).status,400);
+  assert.equal((await f.save({name:'Вино',category:'alcohol',section:'coffee'},alcohol.id)).status,400);
+  assert.equal((await f.save({name:'Салат',category:'food',section:'salads'})).status,201);
+  const moved=await f.save({name:'Чай',category:'drinks',section:'',description:''},tea.id);
+  assert.equal(moved.status,201);
+  assert.equal((await moved.json()).item.section,undefined);
+  const response=await f.worker.fetch(new Request(origin+'/api/restaurants/'+slug),f.env);
+  const {items}=await response.json();
+  assert.equal(items.find(x=>x.id===alcohol.id).section,'wine');
+  assert.equal(items.find(x=>x.id===id).name,'Шакароб');
+  assert.equal(items.find(x=>x.id===id).photoId,'photo-test');
 });
