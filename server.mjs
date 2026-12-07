@@ -595,6 +595,247 @@ async function telegramLogin(request,url,env,action) {
   return Response.json({status:'ok'},{headers});
 }
 
+const orderTypes=['delivery','pickup','preorder'];
+const orderPayments=['cash','card'];
+const orderStatuses=['new','preparing','ready','delivering','completed','cancelled'];
+const orderLabels={new:'Новый',preparing:'Готовится',ready:'Готов',delivering:'В доставке',completed:'Выполнен',cancelled:'Отменён'};
+const orderTypeLabels={delivery:'Доставка',pickup:'Самовывоз',preorder:'Предзаказ'};
+const orderPrice=value=>{
+  const raw=String(value??'').trim().replace(/\s*(?:сум(?:ов)?|so[‘’'ʻʼ]?m|uzs|сўм)\s*$/i,'').trim();
+  if(!/^(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)$/.test(raw)) return null;
+  const n=Number(raw.replace(/\s/g,''));
+  return Number.isSafeInteger(n)&&n>0&&n<=1000000000?n:null;
+};
+const orderSettings=venue=>{
+  const s=venue?.ordering??{};
+  return {allowed:s.allowed===true,enabled:s.enabled===true,types:s.types??['pickup'],payments:s.payments??['cash'],
+    minimum:s.minimum??0,deliveryFee:s.deliveryFee??0,opens:s.opens??'00:00',closes:s.closes??'00:00',
+    prepMinutes:s.prepMinutes??30,stopList:s.stopList??[],chatId:s.chatId??'',chatTitle:s.chatTitle??''};
+};
+const orderTimeValid=s=>typeof s==='string' && /^([01]\d|2[0-3]):[0-5]\d$/.test(s);
+function orderOpen(settings,time=new Date()) {
+  if(settings.opens===settings.closes) return true;
+  const now=new Intl.DateTimeFormat('en-GB',{timeZone:'Asia/Tashkent',hour:'2-digit',minute:'2-digit',hourCycle:'h23'}).format(time);
+  return settings.opens<settings.closes ? now>=settings.opens&&now<settings.closes : now>=settings.opens||now<settings.closes;
+}
+function publicOrdering(venue,env) {
+  const s=orderSettings(venue);
+  return {enabled:venue.enabled!==false&&s.allowed&&s.enabled,open:orderOpen(s),types:s.types,payments:s.payments,
+    minimum:s.minimum,deliveryFee:s.deliveryFee,opens:s.opens,closes:s.closes,prepMinutes:s.prepMinutes,stopList:s.stopList,
+    bot: /^[A-Za-z0-9_]{5,32}$/.test(env.MENUCASE_TELEGRAM_BOT_USERNAME??'')?env.MENUCASE_TELEGRAM_BOT_USERNAME:''};
+}
+const orderKey=(slug,id)=>'order/'+slug+'/'+id;
+const orderIdValid=id=>typeof id==='string'&&/^[a-f0-9]{32}$/.test(id);
+const orderTokenValid=token=>typeof token==='string'&&/^[a-f0-9]{64}$/.test(token);
+const orderPublic=o=>({id:o.id,number:o.number,status:o.status,type:o.type,total:o.total,subtotal:o.subtotal,deliveryFee:o.deliveryFee,created:o.created,updated:o.updated});
+const orderPrivate=o=>{const {proof,notice,...result}=o;return {...result,notification:notice?.status??'pending'};};
+const orderNext=o=>o.status==='new'?['preparing','cancelled']:o.status==='preparing'?['ready','cancelled']:o.status==='ready'?(o.type==='delivery'?['delivering','cancelled']:['completed','cancelled']):o.status==='delivering'?['completed','cancelled']:[];
+const orderText=(x,max)=>typeof x==='string'&&x.trim().length<=max&&!/[\u0000-\u0008\u000b-\u001f\u007f]/.test(x)?x.trim():null;
+async function orderBody(request) {
+  const limit=16000;
+  if(Number(request.headers.get('Content-Length'))>limit) return null;
+  const raw=await request.text();
+  if(encoder.encode(raw).length>limit) return null;
+  const body=JSON.parse(raw);
+  return body&&typeof body==='object'&&!Array.isArray(body)?body:null;
+}
+async function publicOrder(request,env,slug,id) {
+  const bucket=env.BUCKET;
+  if(request.method==='GET'&&orderIdValid(id)) {
+    const proof=request.headers.get('Authorization')?.replace(/^Bearer /,'');
+    if(!orderTokenValid(proof)) return error('Заказ не найден.',404);
+    const o=await read(bucket,orderKey(slug,id));
+    return o&&o.proof===await hash(proof)?json({order:orderPublic(o)}):error('Заказ не найден.',404);
+  }
+  if(request.method!=='POST'||id) return error('Действие не поддерживается.',405);
+  const body=await orderBody(request);
+  if(!body||!orderIdValid(body.id)||!orderTokenValid(body.token)) return error('Некорректный заказ.');
+  const key=orderKey(slug,body.id),proof=await hash(body.token);
+  const previous=await read(bucket,key);
+  if(previous) return previous.proof===proof?json({order:orderPublic(previous)}):error('Заказ уже существует.',409);
+  const venue=await read(bucket,'restaurant/'+slug);
+  if(!venue) return error('Ресторан не найден.',404);
+  const s=publicOrdering(venue,env);
+  if(!s.enabled||!s.open) return error('Ресторан сейчас не принимает заказы.',409);
+  const name=orderText(body.name,80),phone=orderText(body.phone,30)?.replace(/[\s()-]/g,'');
+  const address=orderText(body.address??'',250),comment=orderText(body.comment??'',500),time=orderText(body.time??'',5);
+  if(!name||!phone||!/^\+[1-9]\d{7,14}$/.test(phone)||address===null||comment===null||time===null||
+      (time&&!orderTimeValid(time))||!s.types.includes(body.type)||!s.payments.includes(body.payment)||
+      (body.type==='delivery'&&!address)) return error('Проверьте контакты и способ получения заказа.');
+  if(!Array.isArray(body.lines)||!body.lines.length||body.lines.length>40) return error('Корзина пуста или слишком велика.');
+  const lines=[],seen=new Set();
+  for(const line of body.lines) {
+    if(!line||!idValid(line.id??'')||seen.has(line.id)||!Number.isInteger(line.quantity)||line.quantity<1||line.quantity>99) return error('Проверьте количество блюд.');
+    seen.add(line.id);
+    const item=await read(bucket,'item/'+slug+'/'+line.id);
+    const price=orderPrice(item?.price);
+    if(!item||price===null||s.stopList.includes(line.id)) return error('Позиция больше недоступна. Обновите меню.',409);
+    if(line.price!==price) return error('Цена изменилась. Обновите меню.',409);
+    const note=orderText(line.comment??'',200);
+    if(note===null) return error('Слишком длинный комментарий.');
+    lines.push({id:item.id,name:item.name,quantity:line.quantity,price,comment:note,total:price*line.quantity});
+  }
+  const subtotal=lines.reduce((sum,line)=>sum+line.total,0);
+  if(subtotal<s.minimum) return error('Минимальная сумма заказа: '+s.minimum+' сум.');
+  const deliveryFee=body.type==='delivery'?s.deliveryFee:0;
+  if(body.total!==subtotal+deliveryFee) return error('Стоимость заказа изменилась. Обновите меню.',409);
+  // Limit repeated uncompleted submissions for a phone, without requiring an account.
+  const recent=(await all(bucket,'order/'+slug+'/')).filter(o=>o.phone===phone&&o.created>Date.now()-600000&&!['completed','cancelled'].includes(o.status));
+  if(recent.length>=5) return error('Слишком много новых заказов. Свяжитесь с рестораном.',429);
+  const now=Date.now(),order={id:body.id,number:body.id.slice(0,8).toUpperCase(),slug,proof,name,phone,address:body.type==='delivery'?address:'',
+    comment,time,type:body.type,payment:body.payment,lines,subtotal,deliveryFee,total:subtotal+deliveryFee,
+    status:'new',created:now,updated:now,history:[{status:'new',at:now}],notice:{status:'pending'}};
+  const created=await bucket.put(key,JSON.stringify(order),{onlyIf:{etagDoesNotMatch:'*'}});
+  if(!created) {
+    const existing=await read(bucket,key);
+    return existing?.proof===proof?json({order:orderPublic(existing)}):error('Заказ уже существует.',409);
+  }
+  return json({order:orderPublic(order)},201);
+}
+async function updateOrder(bucket,slug,id,status,actor) {
+  if(!orderIdValid(id)||!orderStatuses.includes(status)) return error('Некорректное действие.');
+  const key=orderKey(slug,id),stored=await bucket.get(key),o=stored&&await stored.json();
+  if(!o) return error('Заказ не найден.',404);
+  if(o.status===status) return json({order:orderPrivate(o)});
+  if(!orderNext(o).includes(status)) return error('Статус уже изменился. Обновите заказы.',409);
+  const at=Date.now(),changed={...o,status,updated:at,history:[...o.history,{status,at,actor}]};
+  const saved=await bucket.put(key,JSON.stringify(changed),{onlyIf:{etagMatches:stored.etag}});
+  return saved?json({order:orderPrivate(changed)}):error('Заказ изменился. Повторите действие.',409);
+}
+async function manageOrders(request,env,venue,owner,identity,action,id) {
+  const bucket=env.BUCKET,slug=venue.slug,key='restaurant/'+slug,method=request.method;
+  if(action==='orders') {
+    if(method==='GET') {
+      const orders=await all(bucket,'order/'+slug+'/');
+      orders.sort((a,b)=>b.created-a.created);
+      const active=orders.filter(o=>!['completed','cancelled'].includes(o.status));
+      const closed=orders.filter(o=>['completed','cancelled'].includes(o.status));
+      return json({orders:[...active,...closed.slice(0,200)].map(orderPrivate),stats:{total:orders.length,new:orders.filter(o=>o.status==='new').length,
+        active:active.length,completed:orders.filter(o=>o.status==='completed').length,turnover:orders.filter(o=>o.status==='completed').reduce((n,o)=>n+o.total,0)}});
+    }
+    if(method==='POST'&&id) {
+      const body=await orderBody(request);
+      return body?updateOrder(bucket,slug,id,body.status,identity):error('Некорректный запрос.');
+    }
+  }
+  if(action==='ordering') {
+    if(method==='GET') return json({settings:orderSettings(venue),botConfigured:telegramLoginConfigured(env),bot:env.MENUCASE_TELEGRAM_BOT_USERNAME??''});
+    if(method==='POST') {
+      const body=await orderBody(request);
+      if(!body) return error('Некорректный запрос.');
+      const stored=await bucket.get(key),current=stored&&await stored.json();
+      if(!current||(!owner&&!current.admins?.includes(identity))) return error('Нет доступа.',403);
+      const settings=orderSettings(current);
+      if(body.action==='permission') {
+        if(!owner||typeof body.allowed!=='boolean') return error('Нет доступа.',403);
+        settings.allowed=body.allowed;
+        if(!settings.allowed) settings.enabled=false;
+      } else if(body.action==='toggle') {
+        if(typeof body.enabled!=='boolean') return error('Укажите состояние заказов.');
+        if(body.enabled&&!settings.allowed) return error('Системный администратор ещё не разрешил онлайн-заказы.',403);
+        settings.enabled=body.enabled;
+      } else if(body.action==='disconnect') {
+        settings.chatId='';settings.chatTitle='';delete current.orderLink;
+      } else if(body.action==='link') {
+        if(!telegramLoginConfigured(env)) return error('Telegram-бот не настроен.',503);
+        const token=random().slice(0,32);
+        current.orderLink={proof:await hash(token),expires:Date.now()+600000,identity};
+        const result=await bucket.put(key,JSON.stringify(current),{onlyIf:{etagMatches:stored.etag}});
+        return result?json({url:'https://t.me/'+env.MENUCASE_TELEGRAM_BOT_USERNAME+'?start=ordlink_'+token,code:'ordlink_'+token}):error('Настройки изменились.',409);
+      } else {
+        const validList=(a,choices)=>Array.isArray(a)&&a.length>0&&a.length<=choices.length&&new Set(a).size===a.length&&a.every(x=>choices.includes(x));
+        if(typeof body.enabled!=='boolean'||!validList(body.types,orderTypes)||!validList(body.payments,orderPayments)||
+           ![body.minimum,body.deliveryFee].every(n=>Number.isInteger(n)&&n>=0&&n<=1000000000)||
+           !Number.isInteger(body.prepMinutes)||body.prepMinutes<1||body.prepMinutes>300||
+           !orderTimeValid(body.opens)||!orderTimeValid(body.closes)||!Array.isArray(body.stopList)||body.stopList.length>2000||
+           body.stopList.some(id=>!idValid(id))) return error('Проверьте настройки заказов.');
+        if(body.enabled&&!settings.allowed) return error('Системный администратор ещё не разрешил онлайн-заказы.',403);
+        Object.assign(settings,{enabled:body.enabled,types:body.types,payments:body.payments,minimum:body.minimum,deliveryFee:body.deliveryFee,
+          prepMinutes:body.prepMinutes,opens:body.opens,closes:body.closes,stopList:[...new Set(body.stopList)]});
+      }
+      const changed=await bucket.put(key,JSON.stringify({...current,ordering:settings}),{onlyIf:{etagMatches:stored.etag}});
+      return changed?json({settings}):error('Настройки изменились. Обновите страницу.',409);
+    }
+  }
+  return error('Действие не поддерживается.',405);
+}
+const orderBotChatValid=id=>typeof id==='string'&&/^-?[1-9][0-9]{0,15}$/.test(id);
+function orderNotice(venue,o) {
+  const money=n=>n.toLocaleString('ru-RU')+' сум';
+  const lines=o.lines.map(l=>l.name+' × '+l.quantity+' — '+money(l.total)+(l.comment?' ('+l.comment+')':''));
+  const heading=['НОВЫЙ ЗАКАЗ №'+o.number,venue.name,'Статус: '+orderLabels[o.status],o.name+' · '+o.phone,
+    orderTypeLabels[o.type]+' · '+(o.time||'как можно скорее'),...(o.address?['Адрес: '+o.address]:[]),
+    'Оплата: '+(o.payment==='cash'?'наличными':'картой при получении'),...(o.comment?['Комментарий: '+o.comment]:[])].join('\n');
+  // Telegram limits messages to 4096 characters; retain total and link to full order.
+  const text=heading+'\n\n'+lines.join('\n');
+  return text.slice(0,3400)+(text.length>3400?'\n… Остальные позиции в кабинете':'')+'\n\nИтого: '+money(o.total);
+}
+async function ordersBot(body,env) {
+  const bucket=env.BUCKET;
+  if(body.action==='order-link') {
+    if(!/^ordlink_[a-f0-9]{32}$/.test(body.code??'')||!orderBotChatValid(body.chatId)||!telegramIdValid(body.telegramId)) return error('Некорректный запрос.');
+    const proof=await hash(body.code.slice(8));
+    for(const venue of await all(bucket,'restaurant/')) {
+      if(venue.orderLink?.proof!==proof||venue.orderLink.expires<Date.now()) continue;
+      const key='restaurant/'+venue.slug,stored=await bucket.get(key),current=stored&&await stored.json();
+      if(current?.orderLink?.proof!==proof||current.orderLink.expires<Date.now()) return error('Ссылка истекла.',410);
+      const linkIdentity=current.orderLink.identity;
+      if(!current.admins?.includes(linkIdentity)&&linkIdentity!=='telegram:'+env.OWNER_TELEGRAM_ID?.trim()&&linkIdentity!==ownerAddress(env)) return error('Доступ отозван.',403);
+      if(linkIdentity.startsWith('telegram:')&&linkIdentity!=='telegram:'+body.telegramId) return error('Используйте свой Telegram-аккаунт.',403);
+      current.ordering={...orderSettings(current),chatId:body.chatId,chatTitle:orderText(body.chatTitle,100)||body.chatId};
+      delete current.orderLink;
+      const saved=await bucket.put(key,JSON.stringify(current),{onlyIf:{etagMatches:stored.etag}});
+      return saved?json({name:current.name}):error('Настройки изменились.',409);
+    }
+    return error('Ссылка истекла.',410);
+  }
+  if(body.action==='order-menu') {
+    if(!slugValid(body.slug??'')) return error('Ресторан не найден.',404);
+    const venue=await read(bucket,'restaurant/'+body.slug);
+    return venue&&venue.enabled!==false?json({name:venue.name,ordering:publicOrdering(venue,env).enabled}):error('Ресторан не найден.',404);
+  }
+  if(body.action==='order-poll') {
+    // Look only at restaurants with a connected notification chat.
+    const venues=(await all(bucket,'restaurant/')).filter(v=>orderSettings(v).chatId);
+    for(const venue of venues) {
+      const s=orderSettings(venue);
+      const orders=await all(bucket,'order/'+venue.slug+'/');
+      for(const o of orders.sort((a,b)=>a.created-b.created)) {
+        if(o.notice?.status==='sent'||o.notice?.until>Date.now()||['completed','cancelled'].includes(o.status)) continue;
+        const key=orderKey(venue.slug,o.id),stored=await bucket.get(key),latest=stored&&await stored.json();
+        if(!latest||latest.notice?.status==='sent'||latest.notice?.until>Date.now()||['completed','cancelled'].includes(latest.status)) continue;
+        const lease=random();
+        const claimed=await bucket.put(key,JSON.stringify({...latest,notice:{status:'sending',lease,until:Date.now()+120000}}),{onlyIf:{etagMatches:stored.etag}});
+        if(claimed) return json({notice:{slug:venue.slug,id:o.id,lease,chatId:s.chatId,text:orderNotice(venue,latest),actions:orderNext(latest)}});
+      }
+    }
+    return json({notice:null});
+  }
+  if(body.action==='order-ack') {
+    if(!slugValid(body.slug??'')||!orderIdValid(body.id)||!['sent','failed'].includes(body.status)) return error('Некорректный запрос.');
+    const key=orderKey(body.slug,body.id),stored=await bucket.get(key),o=stored&&await stored.json();
+    if(!o?.notice?.lease||o.notice.lease!==body.lease) return error('Уведомление уже обработано.',409);
+    if(o.notice.status===body.status) return json({ok:true});
+    if(o.notice.status!=='sending') return error('Уведомление уже обработано.',409);
+    const saved=await bucket.put(key,JSON.stringify({...o,notice:{status:body.status,lease:body.lease,until:Date.now()+60000}}),{onlyIf:{etagMatches:stored.etag}});
+    return saved?json({ok:true}):error('Уведомление изменилось.',409);
+  }
+  if(body.action==='order-status') {
+    if(!orderBotChatValid(body.chatId)||!telegramIdValid(body.telegramId)||!orderIdValid(body.id)) return error('Некорректный запрос.');
+    for(const venue of await all(bucket,'restaurant/')) {
+      if(orderSettings(venue).chatId!==body.chatId) continue;
+      if(!await bucket.get(orderKey(venue.slug,body.id))) continue;
+      const result=await updateOrder(bucket,venue.slug,body.id,body.status,'telegram:'+body.telegramId);
+      if(!result.ok && result.status!==409) return result;
+      const order=result.ok?(await result.json()).order:await read(bucket,orderKey(venue.slug,body.id));
+      if(!order) return error('Заказ не найден.',404);
+      return json({status:order.status,actions:orderNext(order),number:order.number,slug:venue.slug,changed:result.ok});
+    }
+    return error('Нет доступа к заказу.',403);
+  }
+  return error('Неизвестное действие.');
+}
+
 async function registrationBot(request,env) {
   if (request.method!=='POST') return error('Действие не поддерживается.',405);
   const publicKey=env.REGISTRATION_BOT_PUBLIC_KEY?.trim();
@@ -614,6 +855,8 @@ async function registrationBot(request,env) {
   if (!valid) return error('Доступ запрещён.',403);
   const body=JSON.parse(raw);
   const bucket=env.BUCKET;
+
+  if(typeof body.action==='string' && body.action.startsWith('order-')) return ordersBot(body,env);
 
   // The owner notification chat is optional for login; it is required only
   // when delivering restaurant-registration notifications.
@@ -693,9 +936,11 @@ async function api(request, url, env, sections) {
   const prefix='item/'+slug+'/';
   if (method !== 'GET' && request.headers.get('Origin') !== url.origin) return error('Запрос отклонён.',403);
   if (route==='telegram-login') return telegramLogin(request,url,env,slug);
+  if (route==='orders' && validVenue) return publicOrder(request,env,slug,action);
   if (route === 'restaurants' && method === 'GET') {
     const restaurant = validVenue && await read(bucket,'restaurant/'+slug);
     if (!restaurant || restaurant.enabled===false) return error('Меню ресторана временно недоступно.',404);
+    if(action==='ordering') return json({ordering:publicOrdering(restaurant,env)});
     if (action === 'logo') {
       const object = await bucket.get('logo/'+slug);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Логотип не найден.',404);
@@ -714,7 +959,7 @@ async function api(request, url, env, sections) {
       if (await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
     }
     const logo = await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
-    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo)},items,categoryPhotos});
+    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),ordering:publicOrdering(restaurant,env)},items,categoryPhotos});
   }
   const token = cookieValue(request,'menu_session');
   const session = token && /^[a-f0-9]{64}$/.test(token) && await read(bucket,await sessionKey(token));
@@ -734,9 +979,16 @@ async function api(request, url, env, sections) {
   if (route === 'me' && method === 'GET') {
     const signed = Boolean(identity);
     const restaurants = signed ? (await all(bucket,'restaurant/')).filter(canManageVenue) : [];
-    return json({email,verifiedEmail:email ? (active.address || email) : '',telegramId,telegramConfigured:telegramLoginConfigured(env),owner,role:owner?'system_admin':restaurants.length?'restaurant_admin':'guest',configured:googleConfigured(env),restaurants:restaurants.map(r=>owner?r:{name:r.name,slug:r.slug,enabled:r.enabled!==false})});
+    return json({email,verifiedEmail:email ? (active.address || email) : '',telegramId,telegramConfigured:telegramLoginConfigured(env),owner,role:owner?'system_admin':restaurants.length?'restaurant_admin':'guest',configured:googleConfigured(env),restaurants:restaurants.map(r=>owner?{...r,orderLink:undefined,ordering:orderSettings(r)}:{name:r.name,slug:r.slug,enabled:r.enabled!==false})});
   }
   if (!identity) return error('Войдите через Google или Telegram.',401);
+  if(route==='order-stats'&&method==='GET') {
+    if(!owner) return error('Требуется доступ владельца платформы.',403);
+    const orders=await all(bucket,'order/');
+    return json({total:orders.length,new:orders.filter(o=>o.status==='new').length,
+      completed:orders.filter(o=>o.status==='completed').length,
+      turnover:orders.filter(o=>o.status==='completed').reduce((n,o)=>n+o.total,0)});
+  }
   if (route==='register' && method==='POST') {
     const body=await request.json();
     const name=String(body.name ?? '').trim();
@@ -776,7 +1028,7 @@ async function api(request, url, env, sections) {
         return error('Для удаления подтвердите точное название и адрес ресторана.',400);
       // Delete associated content first; leave restaurant record if cleanup fails,
       // so an interrupted operation can be retried by the system administrator.
-      for (const prefix of ['item/'+body.slug+'/','photo/'+body.slug+'/','category-photo/'+body.slug+'/','billing/'+body.slug+'/','translation/'+body.slug+'/','translation-job/'+body.slug+'/']) {
+      for (const prefix of ['item/'+body.slug+'/','photo/'+body.slug+'/','category-photo/'+body.slug+'/','billing/'+body.slug+'/','translation/'+body.slug+'/','translation-job/'+body.slug+'/','order/'+body.slug+'/']) {
         let cursor;
         do {
           const page=await bucket.list({prefix,limit:1000,cursor});
@@ -830,6 +1082,7 @@ async function api(request, url, env, sections) {
   if (route !== 'manage' || !validVenue) return error('Страница не найдена.',404);
   const venue = await read(bucket,'restaurant/'+slug);
   if (!canManageVenue(venue)) return error('Нет доступа к этому ресторану.',403);
+  if (['orders','ordering'].includes(action)) return manageOrders(request,env,venue,owner,identity,action,id);
   if (method==='GET' && (action==='logo' || action==='photo' && idValid(id ?? ''))) {
     const asset=await bucket.get(action==='logo' ? 'logo/'+slug : 'photo/'+slug+'/'+id);
     return asset ? new Response(asset.body,{headers:{'Content-Type':asset.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}) : error('Изображение не найдено.',404);

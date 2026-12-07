@@ -18,6 +18,13 @@ if [ "${MENUCASE_LOCAL_TRANSLATION:-1}" != "0" ]; then
   (while ! python3 /app/translation/prepare.py; do sleep 300; done) &
   translator_pid=$!
 fi
+# Use the same persistent signing key and the internal network for the co-hosted bot.
+# This avoids intermittent public-proxy errors for signed bot requests.
+if [ -z "${REGISTRATION_BOT_PUBLIC_KEY:-}" ]; then
+  REGISTRATION_BOT_PUBLIC_KEY=$(/opt/menucase-venv/bin/python -c 'from base64 import b64encode; from bot.main import registration_key; print(b64encode(registration_key().public_key().public_bytes_raw()).decode())')
+  export REGISTRATION_BOT_PUBLIC_KEY
+fi
+export MENUCASE_INTERNAL_API="http://127.0.0.1:${PORT}/api/registration-bot"
 /opt/menucase-venv/bin/python -m bot.main &
 bot_pid=$!
 node local.mjs &
@@ -34,3 +41,4 @@ done
 echo "MenuCase: one process stopped; shutting down both" >&2
 stop_all
 exit 1
+

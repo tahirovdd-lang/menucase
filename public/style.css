@@ -241,3 +241,40 @@ form{display:grid;gap:12px;margin:1rem 0}label{display:grid;gap:.35rem;color:var
 /* Destructive action is visible only on the owner restaurant list. */
 .restaurant-delete{color:#ffb3a8!important;border:1px solid rgba(255,135,120,.45)!important}
 .restaurant-delete:hover{background:rgba(180,45,35,.18)!important}
+
+
+/* Ordering is additive; existing menu layout and colors are preserved. */
+.order-item-actions{display:flex;justify-content:center;margin:12px 0;gap:8px}
+.dish-copy .order-item-actions{justify-content:flex-start}
+.has-order-bar{padding-bottom:100px}
+.order-cart-bar{position:fixed;z-index:100;bottom:max(12px,env(safe-area-inset-bottom));left:50%;transform:translateX(-50%);width:min(94%,680px);display:flex;flex-wrap:wrap;align-items:center;justify-content:center;gap:8px;background:#22251f;border:1px solid #ffffff35;border-radius:18px;padding:10px;box-shadow:0 5px 22px #0008}
+.order-cart-bar button{flex:1;min-width:120px}
+.order-bot-link{border-radius:999px;padding:.65rem .85rem;text-align:center;text-decoration:none}
+.order-dialog{position:fixed;max-width:min(96vw,620px);width:100%;max-height:90dvh;overflow:auto;margin:auto;padding:clamp(14px,4vw,28px);border:1px solid #ffffff35;border-radius:20px;background:#23251f;color:var(--ink);box-shadow:0 12px 40px #0009}
+.order-dialog::backdrop{background:#0009}
+.order-modal-heading{display:flex;align-items:center;justify-content:space-between;gap:12px;margin-bottom:18px}
+.order-modal-heading h2{font-size:1.5rem}
+.order-cart-lines,.order-checkout,.order-settings-form,.order-admin-list{display:grid;gap:12px}
+.order-cart-line,.order-admin-card,.order-settings-section{border:1px solid #ffffff29;border-radius:14px;padding:14px;display:grid;gap:9px;min-width:0;overflow-wrap:anywhere}
+.order-cart-line .price{margin:0}
+.order-qty{display:flex;align-items:center;flex-wrap:wrap;gap:8px}
+.order-qty input{max-width:76px;text-align:center}
+.order-dialog label,.order-settings-form label{display:grid;gap:5px}
+.order-dialog :is(input,select,textarea),.order-link-output input{background:#191b17;border:1px solid #ffffff35;color:var(--ink);border-radius:9px;padding:10px;width:100%;min-width:0}
+.order-dialog textarea{min-height:65px}
+.order-checkout{margin-top:16px}
+.order-totals{display:grid;gap:5px;padding:12px 0;border-top:1px solid #ffffff28}
+.order-feedback{color:#ffcead;overflow-wrap:anywhere;margin:0}
+.order-settings-form,.order-settings-section{margin:16px 0}
+.order-settings-form .restaurant-switch,.order-settings-section .restaurant-switch{display:flex;align-items:center;gap:8px}
+.order-settings-section summary{cursor:pointer}
+.order-link-output{display:grid;gap:8px}
+.order-state{display:inline-block;justify-self:start;border-radius:999px;padding:5px 12px;color:#e4eccd;background:#3a4830;font-weight:600}
+.order-state-new{background:#624c21;color:#ffe2a1}.order-state-cancelled{background:#572e2c;color:#ffceca}.order-state-completed{background:#2c4e35;color:#d8ffcd}
+.order-stats{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px;margin:12px 0}
+.order-stats>div{display:grid;gap:5px;background:#191b17;border-radius:12px;padding:12px}
+.order-stats strong{font-size:1.2rem;overflow-wrap:anywhere}
+.order-admin-card ul{margin:4px 0;padding-left:20px}
+.order-admin-card .actions{flex-wrap:wrap}
+.order-admin-list{margin-top:16px}
+@media(max-width:480px){.order-cart-bar{gap:6px}.order-cart-bar :is(button,a){font-size:.8rem;padding:.65rem .7rem}.order-dialog{max-height:94dvh}.has-order-bar{padding-bottom:135px}}

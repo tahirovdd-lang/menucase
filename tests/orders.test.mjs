@@ -1,0 +1,102 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {createHash,randomBytes,generateKeyPairSync,sign} from 'node:crypto';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {app} from '../server.mjs';
+import {createLocalBucket} from '../local-bucket.mjs';
+
+const id='00000000-0000-4000-8000-000000000001';
+const hash=s=>createHash('sha256').update(s).digest('hex');
+const rand=n=>randomBytes(n).toString('hex');
+const origin='https://menu.test';
+async function setup(t) {
+  const dir=await mkdtemp(join(tmpdir(),'menucase-orders-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const bucket=await createLocalBucket(dir);
+  const keypair=generateKeyPairSync('ed25519');
+  const env={BUCKET:bucket,OWNER_TELEGRAM_ID:'111',REGISTRATION_BOT_PUBLIC_KEY:keypair.publicKey.export({format:'der',type:'spki'}).subarray(-32).toString('base64'),MENUCASE_TELEGRAM_BOT_USERNAME:'Menucase_bot'};
+  const worker=app({},[]);
+  const put=(k,v)=>bucket.put(k,JSON.stringify(v));
+  for(const [slug,admin] of [['one','222'],['two','333']]) {
+    await put('restaurant/'+slug,{slug,name:slug,admins:['telegram:'+admin],enabled:true});
+    await put('item/'+slug+'/'+id,{id,name:'Плов',nameTranslations:{en:'Plov'},price:'45 000 сум',category:'food',created:1});
+  }
+  const tokens={owner:rand(32),one:rand(32),two:rand(32)};
+  for(const [who,telegramId] of [['owner','111'],['one','222'],['two','333']])await put('session/'+hash(tokens[who]),{telegramId,expires:Date.now()+600000});
+  const req=(path,{body,who,headers={},method=body?'POST':'GET'}={})=>{
+    const h={...headers};if(who)h.Cookie='menu_session='+tokens[who];
+    if(body){h.Origin=origin;h['Content-Type']='application/json';}
+    return worker.fetch(new Request(origin+path,{method,headers:h,body:body?JSON.stringify(body):undefined}),env);
+  };
+  const bot=(body)=>{
+    const raw=JSON.stringify(body),timestamp=String(Math.floor(Date.now()/1000)),sig=sign(null,Buffer.from('MenuCase registration v1\n'+timestamp+'\n'+raw),keypair.privateKey);
+    return worker.fetch(new Request(origin+'/api/registration-bot',{method:'POST',headers:{'Content-Length':String(Buffer.byteLength(raw)),'X-MenuCase-Time':timestamp,'X-MenuCase-Signature':sig.toString('base64')},body:raw}),env);
+  };
+  const settings={enabled:true,types:['pickup','delivery','preorder'],payments:['cash','card'],minimum:0,deliveryFee:15000,opens:'00:00',closes:'00:00',prepMinutes:30,stopList:[]};
+  const order=()=>({id:rand(16),token:rand(32),name:'Иван',phone:'+998901234567',type:'delivery',address:'Адрес',payment:'cash',time:'19:30',comment:'Позвонить',lines:[{id,quantity:2,price:45000,comment:'Без лука'}],total:105000});
+  const enable=async()=>{assert.equal((await req('/api/manage/one/ordering',{who:'owner',body:{action:'permission',allowed:true}})).status,200);assert.equal((await req('/api/manage/one/ordering',{who:'one',body:settings})).status,200);};
+  return {bucket,worker,env,req,bot,settings,order,enable};
+}
+test('restaurant toggle, authoritative prices, persistence, idempotency, tenant isolation and private customer tracking',async t=>{
+  const {bucket,req,settings,order,enable}=await setup(t);
+  assert.equal((await (await req('/api/restaurants/one')).json()).restaurant.ordering.enabled,false);
+  assert.equal((await req('/api/orders/one',{body:order()})).status,409);
+  assert.equal((await req('/api/manage/one/ordering',{who:'one',body:settings})).status,403);
+  assert.equal((await req('/api/manage/one/ordering',{who:'one',body:{action:'permission',allowed:true}})).status,403);
+  await enable();
+  assert.equal((await (await req('/api/restaurants/one')).json()).restaurant.ordering.enabled,true);
+  const o=order();
+  assert.equal((await req('/api/orders/one',{body:{...o,total:1}})).status,409);
+  assert.equal((await req('/api/orders/one',{body:{...o,lines:[{id,quantity:2,price:1}]}})).status,409);
+  assert.equal((await req('/api/orders/one',{body:o})).status,201);
+  assert.equal((await req('/api/orders/one',{body:o})).status,200);
+  assert.equal((await bucket.list({prefix:'order/one/'})).objects.length,1);
+  assert.equal((await req('/api/orders/one/'+o.id)).status,404);
+  assert.equal((await req('/api/orders/one/'+o.id,{headers:{Authorization:'Bearer '+rand(32)}})).status,404);
+  const publicOrder=(await (await req('/api/orders/one/'+o.id,{headers:{Authorization:'Bearer '+o.token}})).json()).order;
+  assert.equal(publicOrder.total,105000);assert.equal(publicOrder.phone,undefined);assert.equal(publicOrder.proof,undefined);
+  assert.equal((await req('/api/manage/one/orders',{who:'two'})).status,403);
+  assert.equal((await req('/api/manage/one/orders',{who:'one'})).status,200);
+  const listing=await (await req('/api/manage/one/orders',{who:'one'})).json();
+  assert.equal(listing.orders[0].lines[0].comment,'Без лука');assert.equal(listing.orders[0].proof,undefined);
+  assert.equal((await req('/api/manage/one/orders/'+o.id,{who:'one',body:{status:'completed'}})).status,409);
+  for(const status of ['preparing','ready','delivering','completed'])assert.equal((await req('/api/manage/one/orders/'+o.id,{who:'one',body:{status}})).status,200);
+  assert.equal((await (await req('/api/order-stats',{who:'owner'})).json()).turnover,105000);
+  assert.equal((await req('/api/manage/one/ordering',{who:'one',body:{action:'toggle',enabled:false}})).status,200);
+  assert.equal((await req('/api/orders/one',{body:order()})).status,409);
+  assert.equal((await (await req('/api/manage/one/orders',{who:'one'})).json()).orders.length,1);
+});
+test('signed Telegram link and notification lease, acknowledge, callback, and restaurant isolation',async t=>{
+  const {req,bot,order,enable}=await setup(t);await enable();
+  const link=await (await req('/api/manage/one/ordering',{who:'one',body:{action:'link'}})).json();
+  assert.match(link.code,/^ordlink_/);
+  assert.equal((await bot({action:'order-link',code:link.code,chatId:'-100123',telegramId:'333',chatTitle:'Staff'})).status,403);
+  assert.equal((await bot({action:'order-link',code:link.code,chatId:'-100123',telegramId:'222',chatTitle:'Staff'})).status,200);
+  assert.equal((await bot({action:'order-link',code:link.code,chatId:'-100999',telegramId:'222',chatTitle:'Other'})).status,410);
+  const o=order();assert.equal((await req('/api/orders/one',{body:o})).status,201);
+  const notice=(await (await bot({action:'order-poll'})).json()).notice;
+  assert.equal(notice.chatId,'-100123');assert.equal(notice.id,o.id);assert.match(notice.text,/105/);
+  assert.equal((await (await bot({action:'order-poll'})).json()).notice,null);
+  assert.equal((await bot({action:'order-status',id:o.id,status:'preparing',chatId:'-100999',telegramId:'222'})).status,403);
+  assert.equal((await bot({action:'order-status',id:o.id,status:'preparing',chatId:'-100123',telegramId:'222'})).status,200);
+  assert.equal((await bot({action:'order-ack',slug:'one',id:o.id,lease:notice.lease,status:'sent'})).status,200);
+  const current=(await (await req('/api/manage/one/orders',{who:'one'})).json()).orders[0];
+  assert.equal(current.status,'preparing');assert.equal(current.notification,'sent');
+  assert.equal((await (await bot({action:'order-poll'})).json()).notice,null);
+  assert.equal((await req('/api/manage/one/ordering',{who:'one',body:{action:'disconnect'}})).status,200);
+  assert.equal((await bot({action:'order-status',id:o.id,status:'ready',chatId:'-100123',telegramId:'222'})).status,403);
+});
+test('stop list, delivery fee, min, disabled venue, and disabled permission prevent ordering',async t=>{
+  const {req,settings,order,enable}=await setup(t);await enable();
+  assert.equal((await req('/api/manage/one/ordering',{who:'one',body:{...settings,stopList:[id]}})).status,200);
+  assert.equal((await req('/api/orders/one',{body:order()})).status,409);
+  assert.equal((await req('/api/manage/one/ordering',{who:'one',body:{...settings,minimum:100000}})).status,200);
+  assert.equal((await req('/api/orders/one',{body:order()})).status,400);
+  assert.equal((await req('/api/manage/one/ordering',{who:'one',body:settings})).status,200);
+  assert.equal((await req('/api/admin',{who:'owner',body:{action:'status',slug:'one',enabled:false}})).status,200);
+  assert.equal((await req('/api/orders/one',{body:order()})).status,409);
+  assert.equal((await req('/api/manage/one/ordering',{who:'owner',body:{action:'permission',allowed:false}})).status,200);
+  assert.equal((await (await req('/api/manage/one/ordering',{who:'one'})).json()).settings.enabled,false);
+});

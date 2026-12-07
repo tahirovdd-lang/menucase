@@ -103,7 +103,7 @@ function updateSelection() {
   $('#next').hidden = index>=list.length-1;
   const details = $('#details');
   details.replaceChildren(element('h2',item ? dishName(item) : t('empty')));
-  if (item) details.append(element('p',dishDescription(item)),element('span',item.price,'price'));
+  if (item) {details.append(element('p',dishDescription(item)),element('span',item.price,'price'));const action=orderButtons(item);if(action)details.append(action);}
 }
 function categoryUrl(group,section) {
   const params=new URLSearchParams();
@@ -331,6 +331,7 @@ function showDish(item) {
   copy.append(element('p',categoryName,'eyebrow'),element('h1',dishName(item)));
   if (dishDescription(item)) copy.append(element('p',dishDescription(item)));
   copy.append(element('span',item.price,'price'));
+  const action=orderButtons(item);if(action)copy.append(action);
   const nutrition=dishNutrition(item.nutrition);
   if (nutrition) copy.append(nutrition);
   const markers=item.markers ?? [];
@@ -405,7 +406,7 @@ function row(...nodes) {
   return node;
 }
 const adminParams=new URLSearchParams(location.search);
-const adminSections={menu:'Меню',appearance:'Оформление',access:'Доступ',billing:'Оплаты'};
+const adminSections={menu:'Меню',orders:'Заказы',ordering:'Приём заказов',appearance:'Оформление',access:'Доступ',billing:'Оплаты'};
 
 function cabinetUrl(venue,section='menu') {
   return venue ? '/admin?'+new URLSearchParams({venue:venue.slug,section}) : '/admin';
@@ -510,6 +511,9 @@ async function cabinet() {
       element('span','Активных меню: '+activeCount,'admin-muted'),
       element('span','Администраторов ресторанов: '+administrators.size,'admin-muted'));
     venues.append(overview);
+    const orderOverview=element('p','','admin-muted');
+    venues.append(orderOverview);
+    request('/api/order-stats').then(data=>{orderOverview.textContent='Онлайн-заказы: '+data.total+' · Новые: '+data.new+' · Выполнено: '+data.completed+' · Оборот: '+adminMoney(data.turnover);}).catch(()=>{});
   }
   if (!me.restaurants.length) venues.append(element('p',me.owner?'Создайте первый ресторан.':'Этому адресу пока не выдан доступ к ресторану.','admin-muted'));
   const venueRows=element('div');
@@ -577,7 +581,7 @@ async function cabinet() {
         control.disabled=false;
       };
       const remove=button('Удалить ресторан',async()=>{
-        const confirmed=window.prompt('Удаление ресторана «'+entry.name+'» удалит меню, фотографии и данные оплат без возможности восстановления. Для подтверждения введите точное название ресторана:');
+        const confirmed=window.prompt('Удаление ресторана «'+entry.name+'» удалит меню, фотографии, заказы и данные оплат без возможности восстановления. Для подтверждения введите точное название ресторана:');
         if(confirmed===null) return;
         if(confirmed!==entry.name) throw new Error('Название не совпадает. Ресторан не удалён.');
         if(!window.confirm('Окончательно удалить ресторан «'+entry.name+'» и все его данные?')) return;
@@ -588,9 +592,16 @@ async function cabinet() {
         } finally {remove.disabled=false;}
       },'quiet');
       remove.classList.add('restaurant-delete');
-      actions.append(toggle,remove);
+      const orderToggle=orderCheckbox('Разрешить онлайн-заказы',entry.ordering?.allowed===true);
+      const orderInput=orderToggle.querySelector('input');
+      orderInput.onchange=async()=>{
+        orderInput.disabled=true;
+        await attempt(async()=>{const {settings}=await orderApi('/api/manage/'+entry.slug+'/ordering',{action:'permission',allowed:orderInput.checked});entry.ordering=settings;status.textContent=settings.allowed?'Онлайн-заказы разрешены.':'Онлайн-заказы отключены.';});
+        orderInput.checked=entry.ordering?.allowed===true;orderInput.disabled=false;
+      };
+      actions.append(toggle,orderToggle,remove);
     }
-    actions.append(link('Оплаты',cabinetUrl(entry,'billing')));
+    actions.append(link('Заказы',cabinetUrl(entry,'orders')),link('Оплаты',cabinetUrl(entry,'billing')));
     if (me.owner) actions.append(link('Администраторы',cabinetUrl(entry,'access')));
     actions.append(link('Открыть кабинет',cabinetUrl(entry)));
     const line=row(summary,actions);
@@ -741,6 +752,8 @@ async function manage(venue,section) {
   if (section==='billing') await showBilling(venue,content);
   else if (section==='appearance') await editLogo(venue,content);
   else if (section==='access') showAccess(venue,content);
+  else if (section==='orders') await showOrders(venue,content);
+  else if (section==='ordering') await showOrdering(venue,content);
   else await manageMenu(venue,content);
 }
 
@@ -1173,6 +1186,7 @@ async function refreshMenu() {
   restaurant=data.restaurant;
   items=data.items;
   categoryPhotos=data.categoryPhotos ?? {};
+  renderCartBar();
   if (dishId) {updateHeaderAccess();showDish(items.find(item=>item.id===dishId));return;}
   $('#restaurant').textContent=data.restaurant.name;
   updateBrand();
@@ -1191,6 +1205,7 @@ function applyLanguage() {
   if (adminPage) return;
   updateHeaderAccess();
   if (!slug) return;
+  if (restaurant) renderCartBar();
   if (restaurant) $('.brand').setAttribute('aria-label',restaurant.name+' · '+t('openMenu'));
   if (dishId) {
     if (restaurant) showDish(items.find(item=>item.id===dishId));
@@ -1214,11 +1229,279 @@ selector.onchange=()=>{
   applyLanguage();
   // Background translation may have finished since this menu was opened.
   if(slug && !adminPage && restaurant) request('/api/restaurants/'+slug).then(data=>{
-    items=data.items;
+    items=data.items;restaurant=data.restaurant;renderCartBar();
     if(dishId) showDish(items.find(item=>item.id===dishId));
     else draw();
   }).catch(()=>{});
 };
+// Online ordering: the original photo menu remains unchanged when ordering is off.
+const orderWords={
+ ru:['В корзину','Корзина','Заказать','Количество','Удалить','Ваше имя','Телефон','Получение','Доставка','Самовывоз','Предзаказ','Оплата','Наличными','Картой при получении','Адрес доставки','Время (необязательно)','Комментарий','Итого','Доставка','Минимальная сумма','Отправить заказ','Закрыть','Заказ','Отслеживать заказ','Новый','Готовится','Готов','В доставке','Выполнен','Отменён','Сейчас заказы не принимаются','Нет в наличии','Корзина пуста','Обновите меню и проверьте заказ','Сум','Заказ отправлен','Примерное время приготовления','мин','Комментарий к блюду','Открыть в Telegram','Ваши заказы'],
+ en:['Add to cart','Cart','Order','Quantity','Remove','Your name','Phone','Fulfilment','Delivery','Pickup','Dine-in preorder','Payment','Cash','Card on receipt','Delivery address','Time (optional)','Comment','Total','Delivery','Minimum order','Place order','Close','Order','Track order','New','Preparing','Ready','Out for delivery','Completed','Cancelled','Orders are currently closed','Unavailable','Cart is empty','Refresh the menu and check your order','UZS','Order submitted','Estimated preparation time','min','Item note','Open in Telegram','Your orders'],
+ uz:['Savatga','Savat','Buyurtma','Miqdor','Oʻchirish','Ismingiz','Telefon','Olish usuli','Yetkazib berish','Olib ketish','Oldindan buyurtma','Toʻlov','Naqd','Qabul qilishda karta','Yetkazish manzili','Vaqt (ixtiyoriy)','Izoh','Jami','Yetkazish','Minimal buyurtma','Buyurtma yuborish','Yopish','Buyurtma','Buyurtmani kuzatish','Yangi','Tayyorlanmoqda','Tayyor','Yetkazilmoqda','Bajarildi','Bekor qilindi','Hozir buyurtmalar qabul qilinmaydi','Mavjud emas','Savat boʻsh','Menyuni yangilang va buyurtmani tekshiring','soʻm','Buyurtma yuborildi','Taxminiy tayyorlash vaqti','daq','Taomga izoh','Telegramda ochish','Buyurtmalaringiz'],
+ tg:['Ба сабад','Сабад','Фармоиш','Миқдор','Нест кардан','Номи шумо','Телефон','Тарзи қабул','Расондан','Худбарӣ','Фармоиши пешакӣ','Пардохт','Нақд','Бо корт ҳангоми қабул','Суроғаи расондан','Вақт (ихтиёрӣ)','Шарҳ','Ҳамагӣ','Расондан','Ҳадди ақали фармоиш','Фиристодани фармоиш','Пӯшидан','Фармоиш','Пайгирии фармоиш','Нав','Омода мешавад','Омода','Дар роҳ','Иҷро шуд','Бекор шуд','Ҳоло фармоиш қабул намешавад','Дастрас нест','Сабад холӣ аст','Менюро нав кунед ва фармоишро санҷед','сӯм','Фармоиш фиристода шуд','Вақти тахминии тайёркунӣ','дақ','Шарҳи таом','Дар Telegram кушодан','Фармоишҳои шумо'],
+ tr:['Sepete ekle','Sepet','Sipariş','Miktar','Kaldır','Adınız','Telefon','Teslim alma','Teslimat','Gel al','Ön sipariş','Ödeme','Nakit','Teslimatta kart','Teslimat adresi','Saat (isteğe bağlı)','Not','Toplam','Teslimat','Asgari sipariş','Sipariş ver','Kapat','Sipariş','Siparişi takip et','Yeni','Hazırlanıyor','Hazır','Yolda','Tamamlandı','İptal edildi','Şu anda sipariş alınmıyor','Mevcut değil','Sepet boş','Menüyü yenileyin ve siparişi kontrol edin','UZS','Sipariş gönderildi','Tahmini hazırlama süresi','dk','Yemek notu','Telegram’da aç','Siparişleriniz'],
+ zh:['加入购物车','购物车','下单','数量','删除','姓名','电话','取餐方式','配送','自取','到店预订','支付方式','现金','取餐时刷卡','配送地址','时间（选填）','备注','合计','配送费','最低订单金额','提交订单','关闭','订单','跟踪订单','新订单','制作中','已备好','配送中','已完成','已取消','暂不接受订单','暂时缺货','购物车为空','请刷新菜单并检查订单','苏姆','订单已提交','预计准备时间','分钟','菜品备注','在 Telegram 中打开','您的订单'],
+ es:['Añadir al carrito','Carrito','Pedir','Cantidad','Eliminar','Tu nombre','Teléfono','Modalidad','Entrega','Recogida','Pedido anticipado','Pago','Efectivo','Tarjeta al recibir','Dirección de entrega','Hora (opcional)','Comentario','Total','Entrega','Pedido mínimo','Enviar pedido','Cerrar','Pedido','Seguir pedido','Nuevo','En preparación','Listo','En reparto','Completado','Cancelado','No se aceptan pedidos ahora','No disponible','Carrito vacío','Actualiza el menú y revisa el pedido','UZS','Pedido enviado','Tiempo estimado de preparación','min','Nota del plato','Abrir en Telegram','Tus pedidos']
+};
+const ow=i=>(orderWords[languageCode]||orderWords.ru)[i];
+const orderStatusIndex={new:24,preparing:25,ready:26,delivering:27,completed:28,cancelled:29};
+const orderTypeIndex={delivery:8,pickup:9,preorder:10};
+const orderPaymentIndex={cash:12,card:13};
+const orderMoney=n=>Number(n).toLocaleString(languageCode==='zh'?'zh-CN':languageCode==='tg'?'ru-RU':languageCode)+' '+ow(34);
+const orderApi=(path,body)=>request(path,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+const orderAmount=value=>{
+  const raw=String(value??'').trim().replace(/\s*(?:сум(?:ов)?|so[‘’'ʻʼ]?m|uzs|сўм)\s*$/i,'').trim();
+  if(!/^(?:\d+|\d{1,3}(?:[ \u00a0\u202f]\d{3})+)$/.test(raw)) return null;
+  const n=Number(raw.replace(/\s/g,''));
+  return Number.isSafeInteger(n)&&n>0&&n<=1000000000?n:null;
+};
+const cartKey='menucase-cart:'+slug,trackKey='menucase-orders:'+slug;
+function orderStored(key,fallback) {try{return JSON.parse(localStorage.getItem(key))??fallback;}catch{return fallback;}}
+function orderStore(key,data) {try{localStorage.setItem(key,JSON.stringify(data));}catch{}}
+let cart=orderStored(cartKey,{});
+if(!cart||typeof cart!=='object'||Array.isArray(cart)) cart={};
+let tracked=orderStored(trackKey,[]);
+if(!Array.isArray(tracked)) tracked=[];
+let pendingOrder=orderStored(trackKey+':pending',null);
+if(!pendingOrder?.id||!pendingOrder?.token)pendingOrder=null;
+let orderDialog,orderPoll;
+function cartItems() {
+ return Object.entries(cart).map(([id,line])=>({item:items.find(x=>x.id===id),id,quantity:line?.quantity,comment:line?.comment||''})).filter(x=>Number.isInteger(x.quantity)&&x.quantity>0&&x.quantity<=99);
+}
+function orderAvailable(item) {return item&&orderAmount(item.price)!==null&&!restaurant?.ordering?.stopList?.includes(item.id);}
+function orderButtons(item) {
+ if(!restaurant?.ordering?.enabled) return null;
+ const area=element('div','','order-item-actions');
+ if(!restaurant.ordering.open) {area.append(element('small',ow(30)));return area;}
+ if(!orderAvailable(item)) {area.append(element('small',ow(31)));return area;}
+ const count=cart[item.id]?.quantity||0;
+ const add=button(ow(0)+(count?' · '+count:''),()=>{
+   const current=cart[item.id]||{quantity:0,comment:''};
+   cart[item.id]={...current,quantity:Math.min(99,current.quantity+1)};
+   persistCart();
+   area.replaceWith(orderButtons(item));
+ });
+ area.append(add);return area;
+}
+function persistCart(){orderStore(cartKey,cart);renderCartBar();}
+function orderDialogClose(){clearInterval(orderPoll);orderDialog?.close();}
+function renderCartBar(){
+ const old=document.querySelector('.order-cart-bar');
+ if(!restaurant?.ordering?.enabled&&!tracked.length&&!pendingOrder){old?.remove();document.body.classList.remove('has-order-bar');return;}
+ const bar=element('aside','','order-cart-bar');
+ const lines=cartItems(),count=lines.reduce((n,x)=>n+x.quantity,0),total=lines.reduce((n,x)=>n+(orderAmount(x.item?.price)||0)*x.quantity,0);
+ if(restaurant?.ordering?.enabled){
+   bar.append(button(ow(1)+' · '+count+' · '+orderMoney(total),openCart));
+   if(restaurant.ordering.bot) {const botLink=link(ow(39),'https://t.me/'+restaurant.ordering.bot+'?start='+slug);botLink.className='quiet order-bot-link';bar.append(botLink);}
+ }
+ if(tracked.length||pendingOrder) bar.append(button(ow(23),openTracking,'quiet'));
+ if(old) old.replaceWith(bar);else document.body.append(bar);
+ document.body.classList.add('has-order-bar');
+}
+function orderModal(title){
+ clearInterval(orderPoll);
+ if(!orderDialog){
+   orderDialog=element('dialog','','order-dialog');
+   orderDialog.addEventListener('close',()=>clearInterval(orderPoll));
+   document.body.append(orderDialog);
+ }
+ const heading=element('div','','order-modal-heading');
+ heading.append(element('h2',title),button(ow(21),orderDialogClose,'quiet'));
+ orderDialog.replaceChildren(heading);
+ if(!orderDialog.open) orderDialog.showModal();
+ return orderDialog;
+}
+function orderChoice(label,name,values,labels){
+ const el=element('label',label),select=element('select');select.name=name;select.required=true;
+ for(const value of values){const option=element('option',ow(labels[value]));option.value=value;select.append(option);}
+ el.append(select);return el;
+}
+function orderNoticeText(parent,message){const p=element('p',message,'order-feedback');p.setAttribute('role','alert');parent.append(p);return p;}
+function openCart(){
+ const modal=orderModal(ow(1)),s=restaurant.ordering,lines=cartItems();
+ if(!s?.enabled||!s.open){orderNoticeText(modal,ow(30));return;}
+ if(!lines.length){modal.append(element('p',ow(32)));return;}
+ let valid=true,subtotal=0;
+ const list=element('div','','order-cart-lines');
+ for(const x of lines){
+   const price=orderAmount(x.item?.price),available=orderAvailable(x.item);
+   if(!available) valid=false;else subtotal+=price*x.quantity;
+   const card=element('div','','order-cart-line'),title=element('strong',x.item?dishName(x.item):ow(31));
+   const controls=element('div','','order-qty');
+   const qty=element('input');qty.type='number';qty.min=1;qty.max=99;qty.value=x.quantity;qty.setAttribute('aria-label',ow(3));
+   const change=n=>{cart[x.id].quantity=Math.max(1,Math.min(99,Math.trunc(n)));persistCart();openCart();};
+   qty.onchange=()=>change(Number(qty.value)||1);
+   controls.append(button('−',()=>change(x.quantity-1),'quiet'),qty,button('+',()=>change(x.quantity+1),'quiet'),
+     button(ow(4),()=>{delete cart[x.id];persistCart();openCart();},'quiet'));
+   card.append(title,element('span',available?orderMoney(price*x.quantity):ow(31),'price'),controls);
+   const note=field(ow(38),'note',{value:x.comment,required:false,maxlength:200});
+   note.querySelector('input').oninput=e=>{cart[x.id].comment=e.target.value;orderStore(cartKey,cart);};
+   card.append(note);list.append(card);
+ }
+ modal.append(list);
+ if(!valid){orderNoticeText(modal,ow(33));return;}
+ if(subtotal<s.minimum){orderNoticeText(modal,ow(19)+': '+orderMoney(s.minimum));return;}
+ const checkout=element('form','','order-checkout');
+ const type=orderChoice(ow(7),'type',s.types,orderTypeIndex),payment=orderChoice(ow(11),'payment',s.payments,orderPaymentIndex);
+ const name=field(ow(5),'name',{maxlength:80}),phone=field(ow(6),'phone',{type:'tel',maxlength:30,placeholder:'+998 90 123 45 67'});
+ name.querySelector('input').autocomplete='name';phone.querySelector('input').autocomplete='tel';
+ const address=field(ow(14),'address',{maxlength:250,required:false});
+ const time=field(ow(15),'time',{type:'time',required:false}),comment=field(ow(16),'comment',{type:'textarea',maxlength:500,required:false});
+ const totals=element('div','','order-totals'),feedback=element('p','','order-feedback');feedback.setAttribute('role','alert');
+ const submit=element('button',ow(20));submit.type='submit';
+ const selected=type.querySelector('select');
+ function updateTotals(){const isDelivery=selected.value==='delivery';address.hidden=!isDelivery;address.querySelector('input').required=isDelivery;
+   totals.replaceChildren(element('span',ow(18)+': '+orderMoney(isDelivery?s.deliveryFee:0)),element('strong',ow(17)+': '+orderMoney(subtotal+(isDelivery?s.deliveryFee:0))),
+     element('small',ow(36)+': '+s.prepMinutes+' '+ow(37)));}
+ selected.onchange=updateTotals;updateTotals();
+ checkout.append(name,phone,type,address,time,payment,comment,totals,feedback,submit);
+ checkout.onsubmit=async e=>{
+   e.preventDefault();submit.disabled=true;feedback.textContent='';
+   try{
+     const data=Object.fromEntries(new FormData(checkout));
+     if(!/^\+[1-9]\d{7,14}$/.test(data.phone.replace(/[\s()-]/g,''))) {feedback.textContent=ow(6)+': +998 90 123 45 67';return;}
+     if(!pendingOrder) {
+       const hex=()=>crypto.randomUUID().replaceAll('-','');
+       pendingOrder={id:hex(),token:hex()+hex()};
+       orderStore(trackKey+':pending',pendingOrder);
+     }
+     const {order}=await orderApi('/api/orders/'+slug,{...data,...pendingOrder,lines:lines.map(x=>({id:x.id,price:orderAmount(x.item.price),quantity:x.quantity,comment:cart[x.id].comment||''})),
+       total:subtotal+(data.type==='delivery'?s.deliveryFee:0)});
+     tracked=[{id:order.id,token:pendingOrder.token},...tracked.filter(x=>x.id!==order.id)].slice(0,20);
+     orderStore(trackKey,tracked);pendingOrder=null;orderStore(trackKey+':pending',null);cart={};persistCart();
+     if(dishId) showDish(items.find(x=>x.id===dishId));else updateSelection();
+     openTracking(ow(35));
+   }catch(e){feedback.textContent=ow(33)+(languageCode==='ru'?' · '+e.message:'');}
+   finally{submit.disabled=false;}
+ };
+ modal.append(checkout);
+}
+function openTracking(message=''){
+ const modal=orderModal(ow(40)),list=element('div','','order-cart-lines');
+ if(message) modal.append(element('p',message,'price'));
+ modal.append(list);
+ let loading=false;
+ const refresh=async()=>{
+   if(loading||!modal.open) return;loading=true;
+   try{
+     const records=[...tracked];
+     if(pendingOrder&&!records.some(x=>x.id===pendingOrder.id)) records.unshift(pendingOrder);
+     const result=await Promise.all(records.map(async record=>{
+       try {const {order}=await request('/api/orders/'+slug+'/'+record.id,{headers:{Authorization:'Bearer '+record.token}});
+         const card=element('div','','order-cart-line');
+         card.append(element('strong',ow(22)+' №'+order.number),element('span',ow(orderStatusIndex[order.status]),'order-state order-state-'+order.status),element('span',orderMoney(order.total)));
+         if(pendingOrder?.id===record.id){tracked=[record,...tracked];orderStore(trackKey,tracked);pendingOrder=null;orderStore(trackKey+':pending',null);cart={};persistCart();}
+         return card;
+       }catch{return null;}
+     }));
+     if(!modal.open||!list.isConnected)return;
+     list.replaceChildren(...result.filter(Boolean));
+     if(!list.children.length) list.append(element('p',ow(33)));
+   }finally{loading=false;}
+ };
+ refresh();orderPoll=setInterval(refresh,5000);
+}
+const adminOrderLabels={new:'Новый',preparing:'Готовится',ready:'Готов',delivering:'В доставке',completed:'Выполнен',cancelled:'Отменён'};
+const adminOrderActions={preparing:'Принять заказ',ready:'Заказ готов',delivering:'Передать в доставку',completed:'Выполнен',cancelled:'Отклонить / отменить'};
+const adminOrderType={delivery:'Доставка',pickup:'Самовывоз',preorder:'Предзаказ'};
+const adminOrderPayment={cash:'Наличными',card:'Картой при получении'};
+const adminMoney=n=>Number(n).toLocaleString('ru-RU')+' сум';
+function adminOrderNext(o){return o.status==='new'?['preparing','cancelled']:o.status==='preparing'?['ready','cancelled']:o.status==='ready'?(o.type==='delivery'?['delivering','cancelled']:['completed','cancelled']):o.status==='delivering'?['completed','cancelled']:[];}
+function orderCheckbox(label,checked=false){const el=element('label',label,'restaurant-switch'),input=element('input');input.type='checkbox';input.checked=checked;input.setAttribute('role','switch');el.prepend(input);return el;}
+async function showOrdering(venue,content){
+ const endpoint='/api/manage/'+venue.slug+'/ordering';
+ let {settings:s,botConfigured,bot}=await request(endpoint);
+ content.replaceChildren(element('h2','Приём онлайн-заказов'));
+ if(me.owner){
+   const permission=orderCheckbox('Разрешить онлайн-заказы ресторану',s.allowed);
+   const input=permission.querySelector('input');
+   input.onchange=async()=>{input.disabled=true;await attempt(async()=>{await orderApi(endpoint,{action:'permission',allowed:input.checked});await showOrdering(venue,content);});input.disabled=false;};
+   content.append(permission);
+ }
+ const active=orderCheckbox('Принимать онлайн-заказы',s.enabled);
+ active.querySelector('input').disabled=!s.allowed;
+ const activeInput=active.querySelector('input');
+ content.append(active,element('p',s.allowed?'При выключении кнопки заказа скрываются у гостей. История сохраняется.':'Онлайн-заказы должен разрешить системный администратор.','admin-muted'));
+ const tg=element('section','','order-settings-section');
+ tg.append(element('h3','Telegram-уведомления'),element('p',s.chatId?'Подключён чат: '+s.chatTitle:'Чат не подключён. Заказы всё равно будут поступать в кабинет.','admin-muted'));
+ if(botConfigured){
+   const output=element('div','','order-link-output');
+   tg.append(button(s.chatId?'Подключить другой чат':'Подключить Telegram',async()=>{
+     const result=await orderApi(endpoint,{action:'link'});
+     const command=element('input');command.value='/connect@'+bot+' '+result.code;command.readOnly=true;
+     output.replaceChildren(link('Открыть бота',result.url),element('p','Для личных уведомлений откройте ссылку. Для группы добавьте бота в группу и отправьте команду от администратора группы (ссылка действует 10 минут).'),command,
+       button('Копировать команду',async()=>{await navigator.clipboard.writeText(command.value);status.textContent='Команда скопирована.';},'quiet'),
+       button('Проверить подключение',()=>showOrdering(venue,content),'quiet'));
+   }),output);
+ }else tg.append(element('p','Для подключения требуется настроенный бот MenuCase.','admin-muted'));
+ if(s.chatId)tg.append(button('Отключить чат',async()=>{if(confirm('Отключить Telegram-уведомления?')){await orderApi(endpoint,{action:'disconnect'});await showOrdering(venue,content);}},'quiet'));
+ if(bot)tg.append(element('p','Ссылка для клиентов: '),link('Открыть ресторан в боте','https://t.me/'+bot+'?start='+venue.slug));
+ const fields=element('form','','order-settings-form');
+ const typeChecks=Object.entries(adminOrderType).map(([key,label])=>[key,orderCheckbox(label,s.types.includes(key))]);
+ const payChecks=Object.entries(adminOrderPayment).map(([key,label])=>[key,orderCheckbox(label,s.payments.includes(key))]);
+ const min=field('Минимальная сумма, сум','minimum',{type:'number',value:String(s.minimum)}),fee=field('Доставка, сум','deliveryFee',{type:'number',value:String(s.deliveryFee)}),
+ prep=field('Время приготовления, мин','prepMinutes',{type:'number',value:String(s.prepMinutes)}),opens=field('Открытие (Ташкент)','opens',{type:'time',value:s.opens}),closes=field('Закрытие (Ташкент)','closes',{type:'time',value:s.closes});
+ for(const el of [min,fee,prep]){const input=el.querySelector('input');input.min=el===prep?1:0;input.max=el===prep?300:1000000000;input.step='1';}
+ const {items:menu}=await request('/api/manage/'+venue.slug);
+ const stop=element('details','','order-settings-section');stop.append(element('summary','Стоп-лист · '+s.stopList.length+' поз.'));
+ const checks=menu.map(item=>[item.id,orderCheckbox(item.name,s.stopList.includes(item.id))]);
+ for(const [id,el] of checks) stop.append(el);
+ const save=element('button','Сохранить настройки');save.type='submit';
+ fields.append(element('h3','Способы получения'),...typeChecks.map(x=>x[1]),element('h3','Оплата при получении'),...payChecks.map(x=>x[1]),min,fee,prep,opens,closes,element('small','Одинаковое время открытия и закрытия — круглосуточно.'),stop,save);
+ const collect=()=>({...Object.fromEntries(new FormData(fields)),enabled:activeInput.checked,types:typeChecks.filter(x=>x[1].querySelector('input').checked).map(x=>x[0]),
+   payments:payChecks.filter(x=>x[1].querySelector('input').checked).map(x=>x[0]),minimum:Number(min.querySelector('input').value),deliveryFee:Number(fee.querySelector('input').value),
+   prepMinutes:Number(prep.querySelector('input').value),stopList:checks.filter(x=>x[1].querySelector('input').checked).map(x=>x[0])});
+ fields.onsubmit=async e=>{e.preventDefault();save.disabled=true;await attempt(async()=>{await orderApi(endpoint,collect());status.textContent='Настройки заказов сохранены.';await showOrdering(venue,content);});save.disabled=false;};
+ activeInput.onchange=async()=>{activeInput.disabled=true;await attempt(async()=>{const result=await orderApi(endpoint,{action:'toggle',enabled:activeInput.checked});s=result.settings;status.textContent=s.enabled?'Онлайн-заказы включены.':'Онлайн-заказы выключены.';});activeInput.checked=s.enabled;activeInput.disabled=!s.allowed;};
+ content.append(fields,tg);
+}
+async function showOrders(venue,content){
+ const endpoint='/api/manage/'+venue.slug+'/orders',stats=element('div','','order-stats'),list=element('div','','order-admin-list'),toolbar=element('div','','admin-toolbar'),filter=element('select');
+ for(const [key,label] of [['active','Активные'],['all','Все заказы'],...Object.entries(adminOrderLabels)]){const opt=element('option',label);opt.value=key;filter.append(opt);}
+ filter.setAttribute('aria-label','Статус заказа');
+ let audioCtx=null,seen=null,orders=[],busy=false;
+ const sound=button('Включить звук',async()=>{const Audio=window.AudioContext||window.webkitAudioContext;if(!Audio)throw Error('Звук не поддерживается.');audioCtx??=new Audio();await audioCtx.resume();beep();sound.textContent='Звук включён';},'quiet');
+ function beep(){if(!audioCtx||audioCtx.state!=='running')return;const wave=audioCtx.createOscillator(),gain=audioCtx.createGain();wave.frequency.value=740;gain.gain.setValueAtTime(.12,audioCtx.currentTime);gain.gain.exponentialRampToValueAtTime(.001,audioCtx.currentTime+.4);wave.connect(gain).connect(audioCtx.destination);wave.start();wave.stop(audioCtx.currentTime+.4);}
+ function drawOrders(){
+   const selected=orders.filter(o=>filter.value==='all'||(filter.value==='active'?!['completed','cancelled'].includes(o.status):o.status===filter.value));
+   list.replaceChildren();
+   if(!selected.length)list.append(element('p','Заказов нет.','admin-muted'));
+   for(const o of selected){
+     const card=element('article','','order-admin-card'),heading=element('div','','admin-toolbar');
+     heading.append(element('h3','№'+o.number),element('span',adminOrderLabels[o.status],'order-state order-state-'+o.status));card.append(heading);
+     card.append(element('p',new Date(o.created).toLocaleString('ru-RU',{timeZone:'Asia/Tashkent'})+' · '+adminOrderType[o.type]+' · '+(o.time||'как можно скорее'),'admin-muted'),
+       element('strong',o.name),link(o.phone,'tel:'+o.phone));
+     if(o.address)card.append(element('p','Адрес: '+o.address));
+     if(o.comment)card.append(element('p','Комментарий: '+o.comment));
+     const lines=element('ul');
+     for(const l of o.lines)lines.append(element('li',l.name+' × '+l.quantity+' — '+adminMoney(l.total)+(l.comment?' · '+l.comment:'')));
+     card.append(lines,element('p','Доставка: '+adminMoney(o.deliveryFee)+' · '+adminOrderPayment[o.payment]),element('strong','Итого: '+adminMoney(o.total),'price'),
+       element('small','Telegram: '+({sent:'отправлено',failed:'ошибка, повторится',sending:'отправляется',pending:'ожидает отправки'}[o.notification]||'ожидает')));
+     const actions=element('div','','actions');
+     for(const next of adminOrderNext(o))actions.append(button(adminOrderActions[next],async()=>{
+       if(next==='cancelled'&&!confirm('Отменить заказ №'+o.number+'?'))return;
+       await orderApi(endpoint+'/'+o.id,{status:next});await refresh();
+     },next==='cancelled'?'quiet':''));
+     card.append(actions);list.append(card);
+   }
+ }
+ async function refresh(){
+   if(busy||!content.isConnected)return;busy=true;
+   try{
+     const data=await request(endpoint);orders=data.orders;
+     const ids=new Set(orders.filter(x=>x.status==='new').map(x=>x.id));if(seen&&[...ids].some(x=>!seen.has(x)))beep();seen=ids;
+     stats.replaceChildren(...[['Новые',data.stats.new],['Активные',data.stats.active],['Выполнено',data.stats.completed],['Оборот',adminMoney(data.stats.turnover)]].map(([name,value])=>{const c=element('div');c.append(element('small',name),element('strong',String(value)));return c;}));
+     drawOrders();
+   }finally{busy=false;}
+ }
+ filter.onchange=drawOrders;
+ toolbar.append(filter,button('Обновить',refresh,'quiet'),sound,link('Приём заказов',cabinetUrl(venue,'ordering')));
+ content.replaceChildren(element('h2','Заказы'),stats,toolbar,list);
+ await refresh();
+ const poll=setInterval(()=>{if(!content.isConnected){clearInterval(poll);return;}refresh().catch(()=>{});},5000);
+}
+
 if (slug) document.documentElement.classList.add('restaurant-menu');
 applyLanguage();
 if (adminPage) {
@@ -1238,6 +1521,16 @@ if (adminPage) {
   });
 } else if (slug) {
   refreshMenu().catch(error=>$('main').replaceChildren(element('h2',error.message)));
+  // Reflect live switches and working hours without reloading the guest's page or cart.
+  setInterval(async()=>{
+    if(!restaurant||document.hidden)return;
+    try {
+      const {ordering}=await request('/api/restaurants/'+slug+'/ordering');
+      if(JSON.stringify(ordering)===JSON.stringify(restaurant.ordering))return;
+      restaurant.ordering=ordering;renderCartBar();
+      if(dishId)showDish(items.find(x=>x.id===dishId));else updateSelection();
+    }catch{}
+  },15000);
   request('/api/me').then(data=>{me=data;updateHeaderAccess();}).catch(()=>{});
 }
 

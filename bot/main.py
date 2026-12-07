@@ -15,7 +15,7 @@ from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 
 LOGGER = logging.getLogger("menucase")
 MENUCASE_SITE_URL = os.getenv("MENUCASE_SITE_URL", "").strip().rstrip("/")
-REGISTRATION_API = MENUCASE_SITE_URL + "/api/registration-bot" if MENUCASE_SITE_URL else ""
+REGISTRATION_API = os.getenv("MENUCASE_INTERNAL_API", "").strip() or (MENUCASE_SITE_URL + "/api/registration-bot" if MENUCASE_SITE_URL else "")
 
 
 class TelegramError(Exception):
@@ -164,6 +164,121 @@ def login_reply(message, key):
     return {"chat_id": chat["id"], "text": reply}
 
 
+ORDER_ACTIONS = {
+    "preparing": "Принять заказ", "ready": "Заказ готов", "delivering": "Передан в доставку",
+    "completed": "Выполнен", "cancelled": "Отклонить / отменить",
+}
+ORDER_STATUSES = {"new": "Новый", "preparing": "Готовится", "ready": "Готов",
+                  "delivering": "В доставке", "completed": "Выполнен", "cancelled": "Отменён"}
+
+
+def order_keyboard(slug, order_id, actions):
+    rows = [[{"text": ORDER_ACTIONS[action], "callback_data": f"ord:{order_id}:{action}"}]
+            for action in actions if action in ORDER_ACTIONS]
+    rows.append([{"text": "Открыть заказы в кабинете",
+                  "url": MENUCASE_SITE_URL + "/admin?venue=" + slug + "&section=orders"}])
+    return {"inline_keyboard": rows}
+
+
+def notify_orders(token, key):
+    pending_ack = None
+    last_error = None
+    while True:
+        try:
+            if pending_ack:
+                try:
+                    registration_request(key, pending_ack)
+                except HTTPError as error:
+                    if error.code != 409:
+                        raise
+                pending_ack = None
+            notice = registration_request(key, {"action": "order-poll"}).get("notice")
+            last_error = None
+            if not notice:
+                time.sleep(5)
+                continue
+            status = "sent"
+            try:
+                telegram(token, "sendMessage", {
+                    "chat_id": notice["chatId"], "text": notice["text"],
+                    "reply_markup": order_keyboard(notice["slug"], notice["id"], notice["actions"]),
+                })
+            except TelegramError as error:
+                LOGGER.warning("MenuCase заказы: Telegram отклонил уведомление (%s)", error.status)
+                status = "failed"
+                if error.retry_after:
+                    time.sleep(error.retry_after)
+            pending_ack = {"action": "order-ack", "slug": notice["slug"], "id": notice["id"],
+                           "lease": notice["lease"], "status": status}
+        except (URLError, TimeoutError, ValueError) as error:
+            label = getattr(error, "code", type(error).__name__)
+            if label != last_error:
+                LOGGER.warning("MenuCase заказы: временная ошибка (%s)", label)
+                last_error = label
+            time.sleep(10)
+
+
+def order_reply(message, key, token):
+    text = message.get("text", "").strip()
+    chat, sender = message.get("chat", {}), message.get("from", {})
+    connect = re.fullmatch(r"/(?:start|connect)(?:@[A-Za-z0-9_]+)? (ordlink_[a-f0-9]{32})", text)
+    if connect:
+        if not sender.get("id") or sender.get("is_bot"):
+            return None
+        reply = {"chat_id": chat["id"]}
+        try:
+            if chat.get("type") != "private":
+                member = telegram(token, "getChatMember", {"chat_id": chat["id"], "user_id": sender["id"]})
+                if member.get("status") not in ("creator", "administrator"):
+                    reply["text"] = "Подключить чат может только администратор этой группы."
+                    return reply
+            result = registration_request(key, {"action": "order-link", "code": connect.group(1),
+                "chatId": str(chat["id"]), "telegramId": str(sender["id"]),
+                "chatTitle": chat.get("title") or sender.get("first_name") or "Telegram"})
+            reply["text"] = "Чат подключён к заказам ресторана: " + result["name"]
+        except (HTTPError, TelegramError, URLError, TimeoutError, ValueError):
+            reply["text"] = "Не удалось подключить чат. Проверьте права и создайте новую ссылку в кабинете."
+        return reply
+    match = re.fullmatch(r"/start(?:@[A-Za-z0-9_]+)? ([a-z0-9][a-z0-9-]{0,47})", text)
+    if chat.get("type") != "private" or not match:
+        return None
+    slug = match.group(1)
+    try:
+        result = registration_request(key, {"action": "order-menu", "slug": slug})
+        return {"chat_id": chat["id"], "text": result["name"] + "\nОткройте меню ресторана.",
+                "reply_markup": {"inline_keyboard": [[{"text": "Открыть меню", "url": MENUCASE_SITE_URL + "/r/" + slug}]]}}
+    except (HTTPError, URLError, TimeoutError, ValueError):
+        return {"chat_id": chat["id"], "text": "Меню ресторана временно недоступно."}
+
+
+def order_callback(query, key, token):
+    match = re.fullmatch(r"ord:([a-f0-9]{32}):([a-z]+)", query.get("data", ""))
+    if not match:
+        return
+    message, sender = query.get("message", {}), query.get("from", {})
+    chat = message.get("chat", {})
+    answer = "Не удалось изменить статус. Проверьте заказ в кабинете."
+    try:
+        if not chat.get("id") or not sender.get("id"):
+            raise ValueError("Missing chat")
+        result = registration_request(key, {"action": "order-status", "id": match.group(1),
+            "status": match.group(2), "chatId": str(chat["id"]), "telegramId": str(sender["id"])})
+        answer = "Заказ №" + result["number"] + ": " + ORDER_STATUSES[result["status"]]
+        try:
+            original = message.get("text", "")
+            text = re.sub(r"^Статус: .*?$", "Статус: " + ORDER_STATUSES[result["status"]], original, count=1, flags=re.M)
+            telegram(token, "editMessageText", {"chat_id": chat["id"], "message_id": message["message_id"],
+                "text": text, "reply_markup": order_keyboard(result["slug"], match.group(1), result["actions"])})
+        except TelegramError:
+            pass
+    except (HTTPError, URLError, TimeoutError, ValueError):
+        pass
+    try:
+        telegram(token, "answerCallbackQuery", {"callback_query_id": query["id"], "text": answer})
+    except TelegramError:
+        pass
+
+
 def run():
     token = (os.getenv("BOT_TOKEN") or os.getenv("TELEGRAM_BOT_TOKEN") or "").strip()
     if not token:
@@ -178,14 +293,20 @@ def run():
     except (TelegramError, URLError, TimeoutError, ValueError):
         LOGGER.warning("Не удалось получить имя бота от Telegram.")
     Thread(target=notify_registrations, args=(token, key), daemon=True).start()
+    Thread(target=notify_orders, args=(token, key), daemon=True).start()
     offset = 0
     while True:
         try:
             updates = telegram(token, "getUpdates", {
-                "offset": offset, "timeout": 25, "allowed_updates": ["message"],
+                "offset": offset, "timeout": 25, "allowed_updates": ["message", "callback_query"],
             })
             for update in updates:
-                reply = login_reply(update.get("message", {}), key)
+                if "callback_query" in update:
+                    order_callback(update["callback_query"], key, token)
+                    offset = update["update_id"] + 1
+                    continue
+                message = update.get("message", {})
+                reply = order_reply(message, key, token) or login_reply(message, key)
                 if reply:
                     try:
                         telegram(token, "sendMessage", reply)
@@ -217,3 +338,4 @@ def run():
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
     run()
+
