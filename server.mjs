@@ -1160,7 +1160,7 @@ async function api(request, url, env, sections) {
   const telegramId=telegramIdValid(active?.telegramId) ? active.telegramId : '';
   const identity=telegramId ? 'telegram:'+telegramId : email;
   const owner=Boolean(
-    (email && email===ownerAddress(env) && active.address?.trim().toLowerCase()===ownerAddress(env)) ||
+    (email && email===ownerAddress(env) && active.address?.trim().toLowerCase()===String(env.OWNER_GMAIL ?? '').trim().toLowerCase()) ||
     (telegramId && telegramId===env.OWNER_TELEGRAM_ID?.trim())
   );
   const canManageVenue = venue => Boolean(venue && (owner || (Array.isArray(venue.admins) && venue.admins.includes(identity))));
