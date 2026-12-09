@@ -669,7 +669,7 @@ async function publicOrder(request,env,slug,id) {
     seen.add(line.id);
     const item=await read(bucket,'item/'+slug+'/'+line.id);
     const price=orderPrice(item?.price);
-    if(!item||price===null||s.stopList.includes(line.id)) return error('Позиция больше недоступна. Обновите меню.',409);
+    if(!item||item.category==='other'||price===null||s.stopList.includes(line.id)) return error('Позиция больше недоступна. Обновите меню.',409);
     if(line.price!==price) return error('Цена изменилась. Обновите меню.',409);
     const note=orderText(line.comment??'',200);
     if(note===null) return error('Слишком длинный комментарий.');
@@ -945,7 +945,7 @@ async function api(request, url, env, sections) {
       const object = await bucket.get('logo/'+slug);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Логотип не найден.',404);
     }
-    if (action === 'category-photo' && ['food','drinks','alcohol'].includes(id ?? '')) {
+    if (action === 'category-photo' && ['food','drinks','alcohol','other'].includes(id ?? '')) {
       const object=await bucket.get('category-photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache'}}) : error('Фото категории не найдено.',404);
     }
@@ -955,7 +955,7 @@ async function api(request, url, env, sections) {
     }
     const items = (await menuItems(bucket,prefix)).map(withKnownContent);
     const categoryPhotos={};
-    for (const category of ['food','drinks','alcohol']) {
+    for (const category of ['food','drinks','alcohol','other']) {
       if (await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
     }
     const logo = await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
@@ -1083,6 +1083,47 @@ async function api(request, url, env, sections) {
   const venue = await read(bucket,'restaurant/'+slug);
   if (!canManageVenue(venue)) return error('Нет доступа к этому ресторану.',403);
   if (['orders','ordering'].includes(action)) return manageOrders(request,env,venue,owner,identity,action,id);
+  if(action==='import-menu'&&method==='POST') {
+    // Validate the complete import before writing anything. Never overwrite existing menu entries.
+    const length=Number(request.headers.get('Content-Length'));
+    if(length>300000) return error('Файл слишком большой.',413);
+    const raw=await request.text();
+    if(encoder.encode(raw).length>300000) return error('Файл слишком большой.',413);
+    const body=JSON.parse(raw);
+    if(!Array.isArray(body.items)||body.items.length<1||body.items.length>300) return error('Загрузите от 1 до 300 позиций.');
+    const identity=item=>JSON.stringify([item.category,item.section??'',String(item.name??'').normalize('NFC').trim().toLocaleLowerCase('ru').replace(/ё/g,'е').replace(/\s+/g,' ')]);
+    const incoming=[],duplicates=new Set();
+    for(const [index,row] of body.items.entries()) {
+      const name=typeof row?.name==='string'?row.name.trim():'';
+      const description=typeof row?.description==='string'?row.description.trim():'';
+      const category=row?.category,section=row?.section??'',amount=row?.price;
+      if(!name||name.length>100||description.length>500||!Object.hasOwn(sections,category)||
+         typeof section!=='string'||(section&&!sections[category].has(section))||
+         !Number.isSafeInteger(amount)||amount<=0||amount>1000000000) return error('Проверьте строку '+(index+1)+': название, подкатегорию и цену.');
+      const entry={name,category,section,description,price:String(amount)+' сум'};
+      const ident=identity(entry);
+      if(duplicates.has(ident)) return error('Повторяющееся название в одной подкатегории: '+name);
+      duplicates.add(ident);incoming.push(entry);
+    }
+    const existing=new Map((await menuItems(bucket,prefix)).map(item=>[identity(item),item]));
+    const created=[],skipped=[],conflicts=[];
+    for(const [index,entry] of incoming.entries()) {
+      const ident=identity(entry),old=existing.get(ident);
+      if(old) {
+        (orderPrice(old.price)===orderPrice(entry.price)?skipped:conflicts).push(entry.name);
+        continue;
+      }
+      const digest=await hash('menu-import:'+slug+':'+ident);
+      const id=[digest.slice(0,8),digest.slice(8,12),'4'+digest.slice(13,16),'a'+digest.slice(17,20),digest.slice(20,32)].join('-');
+      const item=withKnownContent({...entry,id,names:{},descriptions:{},markers:[],photoId:'',photo:'',created:Date.now()+index});
+      const saved=await bucket.put(prefix+id,JSON.stringify(item),{onlyIf:{etagDoesNotMatch:'*'}});
+      if(!saved) {skipped.push(entry.name);continue;}
+      created.push(item);
+      try {await queueMenuTranslation(bucket,slug,item,{priority:1});}
+      catch(issue) {console.warn('MenuCase: translation enqueue failed',issue.code||issue.name);}
+    }
+    return json({created:created.length,skipped,conflicts},201);
+  }
   if (method==='GET' && (action==='logo' || action==='photo' && idValid(id ?? ''))) {
     const asset=await bucket.get(action==='logo' ? 'logo/'+slug : 'photo/'+slug+'/'+id);
     return asset ? new Response(asset.body,{headers:{'Content-Type':asset.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}) : error('Изображение не найдено.',404);
@@ -1102,7 +1143,7 @@ async function api(request, url, env, sections) {
     await bucket.delete('logo/'+slug);
     return json({ok:true});
   }
-  if (action==='category-photo' && ['food','drinks','alcohol'].includes(id ?? '')) {
+  if (action==='category-photo' && ['food','drinks','alcohol','other'].includes(id ?? '')) {
     const imageKey='category-photo/'+slug+'/'+id;
     if (method==='POST') {
       const file=(await request.formData()).get('photo');
@@ -1181,7 +1222,7 @@ async function api(request, url, env, sections) {
       descriptions[code]=value.trim();
     }
     const category = form.get('category');
-    if (!['food','drinks','alcohol'].includes(category)) return error('Выберите категорию.');
+    if (!['food','drinks','alcohol','other'].includes(category)) return error('Выберите категорию.');
     const section = form.get('section') ?? '';
     if (section && !sections[category].has(section)) return error('Выберите подкатегорию выбранной категории.');
     const price = String(form.get('price') ?? '').trim();
@@ -1191,7 +1232,7 @@ async function api(request, url, env, sections) {
       !Number.isFinite(marker.x) || marker.x < 0 || marker.x > 100 ||
       !Number.isFinite(marker.y) || marker.y < 0 || marker.y > 100
     )) return error('Проверьте названия и расположение ингредиентов.');
-    if (!name || name.length > 100 || description.length > 500 || !['food','drinks','alcohol'].includes(category) || !price || price.length > 32) return error('Проверьте поля меню.');
+    if (!name || name.length > 100 || description.length > 500 || !['food','drinks','alcohol','other'].includes(category) || !price || price.length > 32) return error('Проверьте поля меню.');
     const itemId = action === 'new' ? crypto.randomUUID() : action;
     const key=prefix+itemId;
     const stored=action==='new' ? null : await bucket.get(key);
@@ -1273,7 +1314,7 @@ async function api(request, url, env, sections) {
 
 export function app(assets,sectionIds) {
   const groups=Array.isArray(sectionIds)?{food:sectionIds,drinks:[],alcohol:[]}:sectionIds;
-  const sections=Object.fromEntries(['food','drinks','alcohol'].map(group=>[group,new Set(groups?.[group]??[])]));
+  const sections=Object.fromEntries(['food','drinks','alcohol','other'].map(group=>[group,new Set(groups?.[group]??[])]));
   return {migrateMenuContent:env=>migrateMenuContent(env),reconcileMenuTranslations:env=>reconcileMenuTranslations(env),processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
     const url = new URL(request.url);
     try {

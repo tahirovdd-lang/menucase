@@ -16,12 +16,17 @@ export const languages = {
   zh: language('简体中文','语言|管理后台|添加标志|更换标志|示例菜单|我们的|电子菜单|菜品|饮品|酒类|菜单分类|菜单展示|上一项|下一项|打开|返回菜单|标注配料的照片|配料|此分类暂无内容|未找到该项目|关闭|使用 Google 登录|退出登录|所有管理面板|打开管理面板|打开菜单|标志'),
 };
 
+const otherLabels={ru:'Другое',uz:'Boshqa',en:'Other',es:'Otros',tr:'Diğer',tg:'Дигар',zh:'其他'};
+for(const [code,language] of Object.entries(languages)) language.strings.other=otherLabels[code];
+
 export const sectionCategories={
-  food:'hot grill soups salads cold-starters hot-starters pizza sides toppings dairy desserts'.split(' '),
+  food:'hot grill soups salads cold-starters hot-starters pizza sides toppings dairy desserts bread steaks pasta fast-food pastry banquet kids'.split(' '),
   drinks:'tea coffee water soft-drinks lemonades juices smoothies milkshakes mocktails other-drinks'.split(' '),
-  alcohol:'beer wine sparkling-wine vodka cognac-brandy whiskey rum gin tequila liqueurs vermouth cocktails other-alcohol'.split(' ')
+  alcohol:'beer wine sparkling-wine vodka cognac-brandy whiskey rum gin tequila liqueurs vermouth cocktails other-alcohol'.split(' '),
+  other:['hookah']
 };
-const sectionKeys=Object.values(sectionCategories).flat();
+const newSectionKeys=['bread','steaks','pasta','fast-food','pastry','banquet','kids','hookah'];
+const sectionKeys=Object.values(sectionCategories).flat().filter(key=>!newSectionKeys.includes(key));
 const sectionLabels={
   ru:'Горячие блюда|Блюда на мангале|Супы|Салаты|Холодные закуски|Горячие закуски|Пицца|Гарниры|Топинги|Молочные продукты|Десерты|Чай|Кофе|Вода|Газированные напитки|Лимонады|Соки и фреши|Смузи|Молочные коктейли|Безалкогольные коктейли|Другие напитки|Пиво|Вино|Игристое вино|Водка|Коньяк и бренди|Виски|Ром|Джин|Текила|Ликёры|Вермут|Алкогольные коктейли|Другой алкоголь',
   uz:'Issiq taomlar|Mangaldagi taomlar|Shoʻrvalar|Salatlar|Sovuq gazaklar|Issiq gazaklar|Pitsa|Garnirlar|Toppinglar|Sut mahsulotlari|Shirinliklar|Choy|Qahva|Suv|Gazlangan ichimliklar|Limonadlar|Sharbatlar va yangi siqilgan sharbatlar|Smuzilar|Sutli kokteyllar|Alkogolsiz kokteyllar|Boshqa ichimliklar|Pivo|Vino|Koʻpiklanadigan vino|Aroq|Konyak va brendi|Viski|Rom|Jin|Tekila|Likyorlar|Vermut|Alkogolli kokteyllar|Boshqa alkogolli ichimliklar',
@@ -32,10 +37,21 @@ const sectionLabels={
   zh:'热菜|烧烤|汤品|沙拉|冷前菜|热前菜|披萨|配菜|加料|乳制品|甜点|茶|咖啡|水|碳酸饮料|柠檬饮料|果汁和鲜榨果汁|果昔|奶昔|无酒精鸡尾酒|其他饮品|啤酒|葡萄酒|起泡酒|伏特加|干邑和白兰地|威士忌|朗姆酒|金酒|龙舌兰酒|利口酒|味美思|含酒精鸡尾酒|其他酒类',
 };
 
+const extraSections={
+  ru:'Хлеб|Стейки|Паста|Фаст-фуд и сендвичи|Мучное|Банкетное меню|Детское меню|Кальян',
+  uz:'Non|Steyklar|Pasta|Fastfud va sendvichlar|Xamirli taomlar|Banket menyusi|Bolalar menyusi|Kalyan',
+  en:'Bread|Steaks|Pasta|Fast food and sandwiches|Pastries and dough dishes|Banquet menu|Kids’ menu|Hookah',
+  es:'Pan|Filetes|Pasta|Comida rápida y sándwiches|Platos de masa|Menú de banquetes|Menú infantil|Cachimba',
+  tr:'Ekmek|Biftekler|Makarna|Fast food ve sandviçler|Hamur işleri|Ziyafet menüsü|Çocuk menüsü|Nargile',
+  tg:'Нон|Стейкҳо|Паста|Фастфуд ва сэндвичҳо|Таомҳои хамирӣ|Менюи зиёфат|Менюи кӯдакон|Қалён',
+  zh:'面包|牛排|意大利面|快餐和三明治|面点|宴会菜单|儿童菜单|水烟'
+};
 export const sectionTranslations=Object.fromEntries(Object.entries(sectionLabels).map(([code,labels])=>{
   const names=labels.split('|');
   if (names.length!==sectionKeys.length) throw new Error('Incomplete menu sections: '+code);
-  return [code,Object.fromEntries(sectionKeys.map((key,index)=>[key,names[index]]))];
+  const extras=extraSections[code].split('|');
+  if(extras.length!==newSectionKeys.length) throw new Error('Incomplete extra menu sections: '+code);
+  return [code,Object.fromEntries([...sectionKeys.map((key,index)=>[key,names[index]]),...newSectionKeys.map((key,index)=>[key,extras[index]])])];
 }));
 
 export const nutritionLabels={

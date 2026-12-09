@@ -10,7 +10,7 @@ const slug = route === 'r' ? segment : '';
 const dishId = slug ? restaurantDish : '';
 const adminPage=route==='admin';
 const menuUrl = slug ? '/r/'+slug : '/';
-const categories = {food:true,drinks:true,alcohol:true};
+const categories = {food:true,drinks:true,alcohol:true,other:true};
 const sectionsFor=group=>sectionCategories[group]??[];
 const selector = $('#language');
 const languageKey = 'na-stole-language';
@@ -114,7 +114,7 @@ function categoryUrl(group,section) {
 
 function draw() {
   const filters=$('#filters');
-  filters.replaceChildren(...Object.keys(categories).map(key=>{
+  filters.replaceChildren(...Object.keys(categories).filter(key=>key!=='other'||items.some(item=>item.category==='other')).map(key=>{
     const filter=button(t(key),()=>{
       if (key===category) return;
       category=key;
@@ -872,6 +872,54 @@ function showAccess(venue,content) {
   }));
 }
 
+function parseMenuImport(raw) {
+  const value=String(raw).replace(/^\uFEFF/,'').trim();
+  if(!value)throw new Error('Вставьте таблицу с заголовками.');
+  const delimiter=value.split(/\r?\n/,1)[0].includes('\t')?'\t':value.split(/\r?\n/,1)[0].includes(';')?';':',';
+  const table=[];let row=[],cell='',quoted=false;
+  for(let i=0;i<value.length;i++){
+    const c=value[i];
+    if(c==='"'){
+      if(quoted&&value[i+1]==='"'){cell+='"';i++;}
+      else if(quoted||!cell.length)quoted=!quoted;
+      else cell+=c;
+    }else if(!quoted&&c===delimiter){row.push(cell);cell='';}
+    else if(!quoted&&(c==='\n'||c==='\r')){if(c==='\r'&&value[i+1]==='\n')i++;row.push(cell);if(row.some(v=>v.trim()))table.push(row);row=[];cell='';}
+    else cell+=c;
+  }
+  if(quoted)throw new Error('Незакрытые кавычки в таблице.');
+  row.push(cell);if(row.some(v=>v.trim()))table.push(row);
+  const norm=v=>String(v??'').normalize('NFC').replace(/ё/gi,'е').trim().toLowerCase().replace(/\s+/g,' ');
+  const header=table.shift()?.map(norm)||[];
+  const col=(...names)=>header.findIndex(v=>names.includes(v));
+  const catCol=col('категория','подкатегория','category'),nameCol=col('название','название блюда','name'),priceCol=col('цена','цена, сум','цена, сумм','price');
+  const descCol=col('описание','description'),qtyCol=col('количество','кол-во'),unitCol=col('единицы измерения','единица измерения');
+  if([catCol,nameCol,priceCol].some(i=>i<0))throw new Error('Не найдены заголовки «Категория», «Название», «Цена».');
+  const mapping=new Map();
+  for(const [category,sections] of Object.entries(sectionCategories)){
+    for(const section of sections){mapping.set(norm(sectionTranslations.ru[section]),[category,section]);mapping.set(norm(section),[category,section]);}
+  }
+  for(const [label,target] of Object.entries({'пицца (30 см)':['food','pizza'],'хлеб':['food','bread'],'выпечка':['food','pastry'],'горячая выпечка':['food','pastry'],'торты и десерты':['food','desserts'],'соки':['drinks','juices']}))mapping.set(norm(label),target);
+  if(table.length<1||table.length>300)throw new Error('Поддерживается от 1 до 300 строк.');
+  const data=[],seen=new Set();
+  for(const [i,r] of table.entries()){
+    const label=norm(r[catCol]),mapped=mapping.get(label);
+    let name=String(r[nameCol]??'').trim(),description=String(r[descCol]??'').trim();
+    const price=orderAmount(r[priceCol]);
+    if(!mapped||!name||price===null)throw new Error('Строка '+(i+2)+': неизвестная категория, пустое название или неверная цена ('+(r[catCol]??'')+').');
+    if(label==='пицца (30 см)'&&!/30\s*см/i.test(name))name+=' (30 см)';
+    // Preserve explicitly specified portion sizes where not already present in the title.
+    const qty=String(r[qtyCol]??'').trim(),unit=norm(r[unitCol]);
+    if(qty&&unit==='штука'&&!/\bшт\b|штук/i.test(name))description=[description,qty+' шт.'].filter(Boolean).join(' · ');
+    if(qty&&unit==='грамм'&&!/\d+\s*(?:кг|г)(?:\s|\)|$)/i.test(name))description=[description,qty+' г'].filter(Boolean).join(' · ');
+    if(name.length>100||description.length>500)throw new Error('Строка '+(i+2)+': слишком длинное название или описание.');
+    const [category,section]=mapped,key=JSON.stringify([category,section,norm(name)]);
+    if(seen.has(key))throw new Error('Повторяющаяся позиция: '+name);
+    seen.add(key);data.push({category,section,name,price,description});
+  }
+  return data;
+}
+
 function categorySelect() {
   const select=element('select');
   select.name='category';
@@ -920,7 +968,7 @@ async function manageMenu(venue,content) {
   }
   entries=entries.map(prepareEntry);
   const coverEditor=element('section','','admin-category-photos');
-  coverEditor.append(element('h3','Фотографии категорий'),element('p','Загрузите обложки для кухни, напитков и алкоголя. JPG, PNG или WebP до 4 МБ.'));
+  coverEditor.append(element('h3','Фотографии категорий'),element('p','Загрузите обложки категорий. JPG, PNG или WebP до 4 МБ.'));
   for (const key of Object.keys(categories)) {
     const row=element('div','','admin-toolbar');
     const label=element('strong',t(key));
@@ -980,7 +1028,8 @@ async function manageMenu(venue,content) {
         : 'Перевод меню запущен. Переводы сохраняются автоматически.';
     } finally {repair.disabled=false;}
   });
-  toolbar.append(search,add,repair);
+  const importer=button('Импорт из Excel',()=>openImport(),'quiet');
+  toolbar.append(search,add,repair,importer);
   const qr=element('div');
   content.append(element('h2','Меню'),coverEditor,toolbar,editor,list,qr);
   filter.onchange=drawEntries;
@@ -990,6 +1039,44 @@ async function manageMenu(venue,content) {
   function closeEditor() {
     editor.hidden=true;
     editor.replaceChildren();
+  }
+
+  function openImport() {
+    if(!editor.hidden) {status.textContent='Сначала закройте редактирование позиции.';return;}
+    const text=element('textarea');text.rows=9;text.placeholder='Вставьте таблицу из Excel, включая заголовки';
+    text.setAttribute('aria-label','Таблица Excel');
+    const input=element('input');input.type='file';input.accept='.tsv,.txt,.csv,text/tab-separated-values,text/csv';
+    input.setAttribute('aria-label','Файл CSV или TSV');
+    const preview=element('div'),summary=element('p','','admin-muted');
+    preview.className='admin-items';preview.style.maxHeight='320px';preview.style.overflow='auto';
+    let prepared=[];
+    const save=button('Загрузить позиции',async()=>{
+      if(!prepared.length)throw new Error('Сначала проверьте таблицу.');
+      save.disabled=true;check.disabled=true;text.disabled=true;input.disabled=true;
+      try {
+        const result=await request(endpoint+'/import-menu',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({items:prepared})});
+        const {items}=await request(endpoint);entries=items.map(prepareEntry);filter.value='';search.value='';drawEntries();
+        status.textContent='Добавлено: '+result.created+' · Уже были: '+result.skipped.length+' · Различия цен: '+result.conflicts.length+(result.conflicts.length?' ('+result.conflicts.join(', ')+')':'')+'. Переводы выполняются автоматически.';
+        closeEditor();
+      }finally{save.disabled=false;check.disabled=false;text.disabled=false;input.disabled=false;}
+    });save.disabled=true;
+    const check=button('Проверить таблицу',()=>{
+      prepared=[];save.disabled=true;preview.replaceChildren();summary.textContent='';
+      prepared=parseMenuImport(text.value);
+      const counts={};
+      for(const item of prepared){
+        const title=sectionName(item.section)||t(item.category);
+        counts[title]=(counts[title]||0)+1;
+        const line=element('div','','admin-item');line.append(element('strong',item.name),element('span',title,'admin-muted'),element('strong',Number(item.price).toLocaleString('ru-RU')+' сум'));
+        preview.append(line);
+      }
+      summary.textContent=prepared.length+' позиций · '+Object.entries(counts).map(([key,n])=>key+': '+n).join(' · ');
+      save.disabled=false;
+    });
+    text.oninput=()=>{prepared=[];save.disabled=true;summary.textContent='Таблица изменена. Проверьте её снова.';preview.replaceChildren();};
+    input.onchange=()=>attempt(async()=>{const file=input.files?.[0];if(!file)return;if(file.size>300000)throw new Error('Файл слишком большой.');text.value=await file.text();text.oninput();});
+    editor.replaceChildren(element('h3','Импорт меню из Excel'),element('p','Скопируйте таблицу вместе с заголовками «Категория», «Название», «Цена». Можно использовать таблицу Яндекс Карт. Или загрузите CSV/TSV. Уже существующие позиции не перезаписываются.','admin-muted'),input,text,check,summary,preview,save,button('Отмена',closeEditor,'quiet'));
+    editor.hidden=false;text.focus();
   }
 
   function openEditor(entry) {
@@ -1269,9 +1356,9 @@ let orderDialog,orderPoll;
 function cartItems() {
  return Object.entries(cart).map(([id,line])=>({item:items.find(x=>x.id===id),id,quantity:line?.quantity,comment:line?.comment||''})).filter(x=>Number.isInteger(x.quantity)&&x.quantity>0&&x.quantity<=99);
 }
-function orderAvailable(item) {return item&&orderAmount(item.price)!==null&&!restaurant?.ordering?.stopList?.includes(item.id);}
+function orderAvailable(item) {return item&&item.category!=='other'&&orderAmount(item.price)!==null&&!restaurant?.ordering?.stopList?.includes(item.id);}
 function orderButtons(item) {
- if(!restaurant?.ordering?.enabled) return null;
+ if(!restaurant?.ordering?.enabled||item.category==='other') return null;
  const area=element('div','','order-item-actions');
  if(!restaurant.ordering.open) {area.append(element('small',ow(30)));return area;}
  if(!orderAvailable(item)) {area.append(element('small',ow(31)));return area;}
