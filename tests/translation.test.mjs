@@ -323,3 +323,66 @@ test('Russian portion units, translated expansion, shared cache on new saves, an
   assert.equal(saved.translationQueued,false);
   assert.equal(saved.item.descriptions.en,preview.descriptions.en);
 });
+
+test('real Guzar borscht regression: repair all languages and every ingredient without inference',async()=>{
+  const f=fixture(sectionCategories);await f.initialized;f.setReady(false);
+  f.env.LOCAL_TRANSLATE=async()=>{throw new Error('offline');};
+  const key='item/'+slug+'/'+id;
+  const original=await (await f.bucket.get(key)).json();
+  const description='Традиционный наваристый борщ с нежной говядиной, свёклой и свежими овощами. Обладает насыщенным рубиновым цветом, приятной кислинкой и богатым домашним вкусом';
+  const markers=['Говядина','свёкла','белокочанная капуста','морковь','репчатый лук','зелень','Сметана'].map((name,i)=>({name,x:i,y:20,names:{}}));
+  await f.put(key,{...original,name:'Борщ',names:{},description,descriptions:{en:'Traditional boiled borscht with tender beef, beetroot and fresh vegetables. Has a rich ruby color, pleasant acidity and rich home flavor',uz:'mol goʻshti, rediska va yangi sabzavotlar bilan anʼanaviy qaynatilgan borsh. Uning rangi romdir.'},markers});
+  await f.worker.migrateMenuContent(f.env);
+  const item=(await (await f.worker.fetch(new Request(origin+'/api/restaurants/'+slug),f.env)).json()).items[0];
+  for(const code of codes) {
+    assert.equal(item.translationMissing[code],0,code);
+    assert.ok(item.descriptions[code].length>(code==='zh'?30:60),code);
+    assert.ok(item.markers.every(m=>m.names[code]));
+  }
+  assert.match(item.descriptions.uz,/lavlagi/);
+  assert.match(item.descriptions.en,/hearty/);
+  assert.equal(item.markers[1].names.en,'Beetroot');
+  assert.equal(item.markers[2].names.zh,'白卷心菜');
+  assert.equal(item.description,description);
+  assert.equal(item.photoId,original.photoId);
+  assert.equal(item.markers[2].x,2);
+});
+
+test('unknown multi-sentence descriptions resume from durable partial translations after a failed batch',async()=>{
+  const f=fixture();await f.initialized;
+  const key='item/'+slug+'/'+id;
+  const old=await (await f.bucket.get(key)).json();
+  const first='Приготовлено по особому рецепту.';
+  const second='Подаётся в горячем виде.';
+  const third='Отличается пряным ароматом.';
+  const source=[first,second,third].join(' ');
+  await f.put(key,{...old,name:'Чай',names:{},description:source,descriptions:{}});
+  f.env.LOCAL_TRANSLATE=async(texts,target)=>{
+    assert.ok(texts.length<=2);
+    return texts.map(part=>part===first?(target==='en'?'Prepared using a special recipe.':words[target]):'');
+  };
+  // One successful fragment and two failures must never be exposed as complete.
+  let res=await (await f.post('translate',{name:'Чай',description:source,target:'en'})).json();
+  assert.deepEqual(res.descriptions,{});
+  const seen=[];
+  f.env.LOCAL_TRANSLATE=async(texts,target)=>{
+    seen.push(...texts);
+    return texts.map(part=>({[second]:'Served hot.',[third]:'Has a spicy aroma.'}[part]??''));
+  };
+  res=await (await f.post('translate',{name:'Чай',description:source,target:'en'})).json();
+  assert.deepEqual(seen,[second,third]);
+  assert.equal(res.descriptions.en,'Prepared using a special recipe. Served hot. Has a spicy aroma.');
+  const saved=await (await f.save({name:'Чай',description:source})).json();
+  assert.equal(saved.item.descriptions.en,res.descriptions.en);
+  assert.equal(saved.item.translationMissing.en,0);
+});
+
+test('mixed known and unknown ingredient list retains all ingredients and only infers unknown entry',async()=>{
+  const f=fixture();await f.initialized;
+  const source='Состав: свёкла, белокочанная капуста, домашняя приправа';
+  const seen=[];
+  f.env.LOCAL_TRANSLATE=async(texts,target)=>{seen.push(...texts);return texts.map(()=> 'Homemade seasoning');};
+  const result=await (await f.post('translate',{name:'Борщ',description:source,target:'en'})).json();
+  assert.deepEqual(seen,['домашняя приправа']);
+  assert.equal(result.descriptions.en,'Ingredients: Beetroot, White cabbage, Homemade seasoning');
+});

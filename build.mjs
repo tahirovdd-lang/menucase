@@ -22,7 +22,13 @@ for (const file of ['dark-slate.webp']) {
     base64:await readFile(new URL('./public/'+file,import.meta.url),'base64')
   };
 }
-const digest = createHash('sha256').update(JSON.stringify(assets)).digest('hex').slice(0,12);
+// Include backend and translator changes so a BotHost rebuild can be
+// distinguished even when the browser assets have not changed.
+const fingerprint = createHash('sha256').update(JSON.stringify(assets));
+for(const file of ['server.mjs','local-translation.mjs','local.mjs','translation/worker.py','translation/glossary.py','translation/prepare.py']) {
+  fingerprint.update(await readFile(new URL('./'+file,import.meta.url)));
+}
+const digest = fingerprint.digest('hex').slice(0,12);
 export const buildRevision=digest;
 const revision = '?v='+digest;
 assets['/index.html'].body = assets['/index.html'].body.replace(/"(\/(?:app\.js|style\.css))"/g, (_,path) => '"'+path+revision+'"');

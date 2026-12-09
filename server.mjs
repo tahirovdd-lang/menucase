@@ -92,7 +92,7 @@ async function photoInfo(file) {
 
 
 const translationCodes=['uz','en','tg','tr','zh','es'];
-const translationVersion='madlad400-3b-q2-menu-glossary-v5';
+const translationVersion='madlad400-3b-q2-menu-glossary-v6';
 // Reviewed dish names are available immediately, even while local inference is unavailable.
 // Exact matches only: do not guess ingredients or replace manually translated names.
 const dishNames=new Map(Object.entries({
@@ -233,6 +233,13 @@ for(const [aliases,values] of [
   ['сыр фета|фета|сыра фета',['Feta pishlogʻi','Feta cheese','Панири фета','Feta peyniri','菲达奶酪','Queso feta']],
   ['оливки|оливок',['Zaytun','Olives','Зайтун','Zeytin','橄榄','Aceitunas']],
   ['кукуруза|кукурузы',['Makkajoʻxori','Corn','Ҷуворимакка','Mısır','玉米','Maíz']],
+  ['свёкла|свекла|свёклы|свеклы|свёклой|свеклой',['Lavlagi','Beetroot','Лаблабу','Pancar','甜菜根','Remolacha']],
+  ['белокочанная капуста|белокочанной капусты|белокочанной капустой',['Oq karam','White cabbage','Карами сафед','Beyaz lahana','白卷心菜','Col blanca']],
+  ['мясной бульон|мясного бульона',['Goʻshtli bulyon','Meat stock','Шӯрбои гӯштӣ','Et suyu','肉高汤','Caldo de carne']],
+  ['говяжий бульон|говяжьего бульона',['Mol goʻshti bulyoni','Beef stock','Шӯрбои гӯшти гов','Dana eti suyu','牛肉高汤','Caldo de res']],
+  ['томатная паста|томатной пасты',['Tomat pastasi','Tomato paste','Хамираи помидор','Domates salçası','番茄膏','Pasta de tomate']],
+  ['лавровый лист|лаврового листа',['Dafna yaprogʻi','Bay leaf','Барги ғор','Defne yaprağı','月桂叶','Laurel']],
+  ['сельдерей|сельдерея',['Selderey','Celery','Карафс','Kereviz','芹菜','Apio']],
   ['капуста|капусты',['Karam','Cabbage','Карам','Lahana','卷心菜','Repollo']],
   ['пекинская капуста|пекинской капусты',['Pekin karami','Chinese cabbage','Карами пекинӣ','Çin lahanası','大白菜','Col china']],
   ['фасоль|фасоли',['Loviya','Beans','Лӯбиё','Fasulye','豆类','Frijoles']],
@@ -257,10 +264,18 @@ for(const [aliases,values] of [
   ['жаркое по-домашнему с говядиной',['Uy usulida mol goʻshtli qovurma','Homestyle beef stew','Бирёнкаи хонагӣ бо гӯшти гов','Ev usulü dana yahni','家常炖牛肉','Guiso casero de ternera']],
   ['компот',['Kompot','Compote','Компот','Komposto','水果饮','Compota']],
   ['чай',['Choy','Tea','Чой','Çay','茶','Té']]
-]) for(const alias of aliases.split('|')) ingredients.set(alias,values);
+]) for(const alias of aliases.split('|')) ingredients.set(normalizeName(alias),values);
 // Reviewed full-text translation memory. Exact source matches only; this also
 // works when inference rejects a long description. The original remains intact.
 const descriptionMemory=new Map([
+  ['Традиционный наваристый борщ с нежной говядиной, свёклой и свежими овощами. Обладает насыщенным рубиновым цветом, приятной кислинкой и богатым домашним вкусом',[
+    'Mayin mol goʻshti, lavlagi va yangi sabzavotlardan tayyorlangan anʼanaviy quyuq borsh. Toʻq yoqut rangli, yoqimli nordon va uy taomiga xos boy taʼmga ega.',
+    'Traditional hearty borscht with tender beef, beetroot and fresh vegetables. Its deep ruby colour, pleasant tang and rich homestyle flavour make it a classic.',
+    'Борши анъанавии серғизо бо гӯшти нарми гов, лаблабу ва сабзавоти тару тоза. Ранги ёқутии баланд, туршии форам ва таъми ғании хонагӣ дорад.',
+    'Yumuşak dana eti, pancar ve taze sebzelerle hazırlanan geleneksel, doyurucu borş çorbası. Koyu yakut rengi, hoş ekşiliği ve zengin ev yapımı lezzetiyle öne çıkar.',
+    '传统浓郁的罗宋汤，选用鲜嫩牛肉、甜菜根和新鲜蔬菜。汤色呈浓郁的宝石红，带有宜人的微酸和醇厚的家常风味。',
+    'Borsch tradicional y sustancioso con carne tierna de res, remolacha y verduras frescas. Destaca por su intenso color rubí, su agradable acidez y su rico sabor casero.'
+  ]],
   ['Свежевыжатый сок из спелых сочных апельсинов с ярким цитрусовым ароматом и приятным кисло-сладким вкусом. Без добавления сахара и воды',[
     'Pishgan, sersuv apelsinlardan yangi siqilgan, yorqin sitrus iforiga va yoqimli nordon-shirin taʼmga ega sharbat. Shakar va suv qoʻshilmagan.',
     'Freshly squeezed juice from ripe, juicy oranges, with a bright citrus aroma and a pleasant sweet-tart taste. No added sugar or water.',
@@ -298,6 +313,8 @@ const descriptionMemory=new Map([
 // Correct only the specific bad machine outputs encountered, not other
 // manually entered or valid translations.
 const rejectedMenuValues=new Map([
+  ['традиционный наваристый борщ с нежной говядиной, свеклой и свежими овощами. обладает насыщенным рубиновым цветом, приятной кислинкой и богатым домашним вкусом|descriptions|uz','mol goʻshti, rediska va yangi sabzavotlar bilan anʼanaviy qaynatilgan borsh. Uning rangi romdir.'],
+  ['традиционный наваристый борщ с нежной говядиной, свеклой и свежими овощами. обладает насыщенным рубиновым цветом, приятной кислинкой и богатым домашним вкусом|descriptions|en','Traditional boiled borscht with tender beef, beetroot and fresh vegetables. Has a rich ruby color, pleasant acidity and rich home flavor'],
   ['апельсиновый фреш 250ml|names|en','Orange fresh 250ml'],
   ['апельсиновый фреш 250ml|names|es','Fresa de naranja 250ml'],
   ['апельсиновый фреш 250ml|names|tr','250 ml.'],
@@ -357,8 +374,8 @@ function knownText(source,target,kind) {
   return prefix+saladPrefix+list+(period?(index===4?'。':'.'):'');
 }
 function translatedFieldUsable(value,limit,target,source,kind) {
-  const rejected=rejectedMenuValues.get(normalizeName(source)+'|'+kind+'|'+target);
-  if(rejected && normalizeName(value)===normalizeName(rejected)) return false;
+  const rejected=rejectedMenuValues.get(normalizeName(source)+'|'+kind+'|'+target)??rejectedMenuValues.get(normalizeName(source).replace(/\.$/,'')+'|'+kind+'|'+target);
+  if(rejected && normalizeName(value).replace(/[.!?。]$/u,'')===normalizeName(rejected).replace(/[.!?。]$/u,'')) return false;
   // Tajik shares alphabet and some names with Russian. Accept an identical
   // Cyrillic source only when the reviewed culinary dictionary confirms it.
   const allowIdentity=target==='tg'&&normalizeName(value)===normalizeName(source)&&normalizeName(knownText(source,target,kind))===normalizeName(source);
@@ -425,36 +442,80 @@ function validTranslation(value,limit,target,source,allowIdentity=false) {
   return numbers(value)===numbers(source);
 }
 
+// Translate independent sentences/list entries and persist each successful segment.
+// A timeout or failure in one segment must not discard the rest of the work.
+function descriptionParts(source) {
+  const label=source.match(/^(?:состав|ингредиенты)\s*:\s*/iu);
+  const body=label?source.slice(label[0].length):source;
+  const entries=body.split(/(?<!\d),|,(?!\d)|;|\s+·\s+/u).map(x=>x.trim()).filter(Boolean);
+  const compact=entries.length>=3&&entries.every(x=>x.split(/\s+/u).length<=6)&&!/[.!?]\s+\p{Lu}/u.test(body);
+  if(label||compact) return {parts:entries,list:true,label:Boolean(label)};
+  const parts=source.split(/(?<=[.!?])\s+(?=\p{Lu})|[\r\n]+/u).map(x=>x.trim()).filter(Boolean);
+  return {parts:parts.length?parts:[source],list:false,label:false};
+}
 async function translateMenuFields(env,fields,existing={},targets=translationCodes,options={}) {
   const result=Object.fromEntries(Object.keys(fields).map(field=>[field,{}]));
   const bucket=env.BUCKET;
+  const cacheKey=async(kind,target,source)=>'translation-shared/'+await hash(JSON.stringify([translationVersion,kind,target,source]));
+  async function lookup(source,limit,kind,target,key) {
+    const known=knownText(source,target,kind);
+    if(known&&translatedFieldUsable(known,limit,target,source,kind)) return known;
+    try {
+      const cached=await read(bucket,key);
+      if(translatedFieldUsable(cached?.value,limit,target,source,kind)) return cached.value;
+    } catch {}
+    return '';
+  }
   for(const target of targets) {
-    const jobs=[];
+    const groups=[],jobs=[];
     for(const [field,{source,limit,kind=field}] of Object.entries(fields)) {
       if(!source || translatedFieldUsable(existing[field]?.[target],limit,target,source,kind)) continue;
-      const known=knownText(source,target,kind);
-      if(known && translatedFieldUsable(known,limit,target,source,kind)) {result[field][target]=known;continue;}
-      const cacheKey='translation-shared/'+await hash(JSON.stringify([translationVersion,kind,target,source]));
-      let cached;
-      try {cached=await read(bucket,cacheKey);} catch {}
-      if(translatedFieldUsable(cached?.value,limit,target,source,kind)) result[field][target]=cached.value;
-      else jobs.push({field,source,limit,kind,cacheKey});
+      const key=await cacheKey(kind,target,source);
+      const known=await lookup(source,limit,kind,target,key);
+      if(known) {result[field][target]=known;continue;}
+      const shape=kind==='descriptions'?descriptionParts(source):{parts:[source],list:false,label:false};
+      const group={field,source,limit,kind,key,...shape,values:[]};
+      groups.push(group);
+      for(const [index,part] of shape.parts.entries()) {
+        const partKind=shape.list?'marker':kind;
+        const partKey=await cacheKey(partKind,target,part);
+        const value=await lookup(part,limit,partKind,target,partKey);
+        group.values[index]=value;
+        if(!value) jobs.push({group,index,source:part,limit,kind:partKind,cacheKey:partKey});
+      }
     }
-    if(!jobs.length || typeof env.LOCAL_TRANSLATE!=='function') continue;
-    for(let offset=0;offset<jobs.length;offset+=2) try {
-      const batch=jobs.slice(offset,offset+2);
+    // One bounded inference batch per queue visit, then yield to the other languages.
+    // Completed parts are reused on the next visit, including after a restart.
+    // Rotate through the unresolved parts so a persistently failing first
+    // sentence cannot starve later sentences or ingredient labels.
+    if(options.background&&jobs.length>2) {
+      const shift=((options.attempt??0)*2)%jobs.length;
+      jobs.push(...jobs.splice(0,shift));
+    }
+    const maxJobs=options.background?2:jobs.length;
+    if(typeof env.LOCAL_TRANSLATE==='function') for(let offset=0;offset<maxJobs;offset+=2) try {
+      const batch=jobs.slice(offset,Math.min(maxJobs,offset+2));
+      if(!batch.length) break;
       const values=await env.LOCAL_TRANSLATE(batch.map(job=>job.source),target,options);
       if(!Array.isArray(values)) continue;
       for(const [index,job] of batch.entries()) {
         const value=typeof values[index]==='string'?localizeUnits(values[index].trim(),target):'';
         if(!translatedFieldUsable(value,job.limit,target,job.source,job.kind)) {
-          if(options.background && value) console.warn('MenuCase: translation rejected',target,job.kind);
+          if(options.background) console.warn('MenuCase: translation incomplete',target,job.kind,value?'rejected':'empty');
           continue;
         }
-        result[job.field][target]=value;
+        job.group.values[job.index]=value;
         try {await write(bucket,job.cacheKey,{value});} catch {}
       }
-    } catch {}
+    } catch(error) {if(options.background) console.warn('MenuCase: translation batch failed',target,error?.name??'Error');}
+    for(const group of groups) {
+      if(!group.values.length||!group.values.every(Boolean)) continue;
+      const prefix=group.label?['Tarkibi: ','Ingredients: ','Таркиб: ','İçindekiler: ','配料：','Ingredientes: '][translationCodes.indexOf(target)]:'';
+      const value=prefix+group.values.join(group.list?(target==='zh'?'、':', '):' ');
+      if(!translatedFieldUsable(value,group.limit,target,group.source,group.kind)) continue;
+      result[group.field][target]=value;
+      try {await write(bucket,group.key,{value});} catch {}
+    }
   }
   return result;
 }
@@ -511,7 +572,7 @@ async function repairMenuItem(env,slug,id,targets=translationCodes,options={}) {
 }
 
 // A durable queue: saving the dish does not wait for CPU inference.
-const translationJobVersion=6;
+const translationJobVersion=7;
 const translationJobFingerprint=item=>hash(JSON.stringify([translationJobVersion,item.name,item.description??'',(item.markers??[]).map(marker=>marker.name)]));
 async function queueMenuTranslation(bucket,slug,item,{priority=0}={}) {
   if(!missingMenuTranslations(item)) return false;
@@ -553,7 +614,7 @@ async function reconcileMenuTranslations(env,{repairKnown=false}={}) {
 }
 async function migrateMenuContent(env) {
   const bucket=env.BUCKET;
-  const marker='translation-migration/menu-content-v7';
+  const marker='translation-migration/menu-content-v8';
   if(await bucket.get(marker)) return;
   await reconcileMenuTranslations(env,{repairKnown:true});
   await write(bucket,marker,{done:true});
@@ -575,17 +636,15 @@ async function processTranslationJob(env) {
     }
     cursor=page.truncated?page.cursor:undefined;
   } while(cursor);
-  // Names and descriptions of all dishes take priority over ingredient markers.
-  // For equally important tasks, finish the current language cycle first.
+  // Prioritize freshly saved dishes, then fairly rotate through outstanding jobs.
   eligible.sort((a,b)=>(b.job.priority??0)-(a.job.priority??0) ||
-    (a.job.batch??0)-(b.job.batch??0) || (b.job.target??0)-(a.job.target??0) ||
-    (a.job.queuedAt??0)-(b.job.queuedAt??0));
+    (a.job.lastRun??0)-(b.job.lastRun??0) || (a.job.queuedAt??0)-(b.job.queuedAt??0));
   for(const {key,stored,job} of eligible) {
     if(!slugValid(job.slug) || !idValid(job.id) || !await read(bucket,'restaurant/'+job.slug)) {
       await bucket.delete(key);return true;
     }
     const target=translationCodes[job.target]??translationCodes[0];
-    const result=await repairMenuItem(env,job.slug,job.id,[target],{batch:job.batch??0,background:true,fingerprint:job.fingerprint});
+    const result=await repairMenuItem(env,job.slug,job.id,[target],{batch:job.batch??0,attempt:job.attempt??0,background:true,fingerprint:job.fingerprint});
     if(!result || result.stale || result.remaining===0) {await bucket.delete(key);return true;}
     if(result.conflict) return true;
     const nextTarget=((job.target??0)+1)%translationCodes.length;
@@ -600,7 +659,7 @@ async function processTranslationJob(env) {
     // Long backoff prevents a repeatedly rejected translation from blocking new dishes.
     if(attempt>=6) {attempt=0;next=Date.now()+300000;}
     const priority=next?0:(job.priority??0);
-    await bucket.put(key,JSON.stringify({...job,target:nextTarget,batch,attempt,next,priority}),{onlyIf:{etagMatches:stored.etag}});
+    await bucket.put(key,JSON.stringify({...job,target:nextTarget,batch,attempt,next,priority,lastRun:Date.now()}),{onlyIf:{etagMatches:stored.etag}});
     return true;
   }
   return false;

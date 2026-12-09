@@ -140,6 +140,15 @@ class Translator:
         value = finish(run(segments, target))
         if value:
             return value
+        # Placeholder preservation is not equally reliable for all target
+        # languages. Try natural unmasked translation, but only accept it
+        # if every protected culinary term remains present.
+        if len(self.tokens(text, target)) <= 120:
+            raw = run([text], target)
+            if target == "uz":
+                raw = uzbek_latin(raw)
+            if raw and all(term.casefold() in raw.casefold() for term in replacements.values()):
+                return raw
         # Short ingredient-heavy Russian phrases sometimes lose a placeholder in
         # direct low-resource translation. Try an English intermediate, but only
         # publish if every protected ingredient survives both stages.
@@ -159,7 +168,8 @@ def handle(model, request):
     for index, text in enumerate(texts):
         try:
             value = model.translate(text, target)
-        except Exception:
+        except Exception as error:
+            print("MenuCase worker inference failed: " + type(error).__name__, file=sys.stderr, flush=True)
             value = ""
         message = {"index": index, "value": value}
         if "request" in request:
@@ -177,8 +187,8 @@ def main():
         try:
             request = json.loads(line)
             handle(model, request)
-        except Exception:
-            pass
+        except Exception as error:
+            print("MenuCase worker request failed: " + type(error).__name__, file=sys.stderr, flush=True)
         finally:
             print(json.dumps({"request": request.get("request"), "done": True}), flush=True)
 

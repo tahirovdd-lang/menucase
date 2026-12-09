@@ -15,6 +15,11 @@ DISH_NAMES = {
     "манты": ["Manti", "Manti", "Манту", "Mantı", "曼特饺子", "Manti"],
 }
 TERMS = [
+    (r"белокочанн(?:ая|ой|ую) капуст(?:а|ы|ой|у|е)", ["oq karam", "white cabbage", "карами сафед", "beyaz lahana", "白卷心菜", "col blanca"]),
+    (r"св[её]кл(?:а|ы|ой|у|е|ою)", ["lavlagi", "beetroot", "лаблабу", "pancar", "甜菜根", "remolacha"]),
+    (r"томатн(?:ая|ой|ую) паст(?:а|ы|ой|у|е)", ["tomat pastasi", "tomato paste", "хамираи помидор", "domates salçası", "番茄膏", "pasta de tomate"]),
+    (r"капуст(?:а|ы|ой|у|е)", ["karam", "cabbage", "карам", "lahana", "卷心菜", "col"]),
+
     (r"без\s+глютена", ["glyutensiz", "gluten-free", "бе глютен", "glütensiz", "无麸质", "sin gluten"]),
     (r"без\s+молока", ["sutsiz", "without milk", "бе шир", "sütsüz", "不含牛奶", "sin leche"]),
     (r"без\s+яиц", ["tuxumsiz", "without eggs", "бе тухм", "yumurtasız", "不含鸡蛋", "sin huevo"]),

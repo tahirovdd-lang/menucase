@@ -47,10 +47,23 @@ function worker() {
         pending.values[message.index]=message.value;
     }
   });
-  process.stderr.resume();
+  // Capture a bounded diagnostic, not menu text; previously worker failure
+  // and OOM exits were indistinguishable from an empty translation.
+  let diagnostic='';
+  process.stderr.setEncoding('utf8');
+  process.stderr.on('data',chunk=>{
+    diagnostic=(diagnostic+chunk).slice(-1200);
+  });
   process.stdin.on('error',()=>settle(process,true));
-  const ended=()=>{if(child===process)child=null;settle(process);};
-  process.on('error',ended);
+  const ended=(code,signal)=>{
+    if(pending?.process===process) {
+      const reason=diagnostic.split('\n').filter(line=>/MenuCase worker|error|failed|allocat|memory/i.test(line)).slice(-2).join(' ').slice(0,240);
+      console.warn('MenuCase: translator worker exited',pending.target,code??'',signal??'',reason);
+    }
+    if(child===process)child=null;
+    settle(process);
+  };
+  process.on('error',err=>ended(err.code??err.name));
   process.on('close',ended);
   return process;
 }

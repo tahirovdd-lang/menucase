@@ -40,7 +40,7 @@ async function processTranslationQueue() {
     }
   } catch(issue) {
     delay=2500;
-    const reason=[issue.code||issue.name,issue.syscall].filter(Boolean).join(' ');
+    const reason=[issue.code||issue.name,issue.syscall,issue.message?.slice(0,160)].filter(Boolean).join(' ');
     if(reason!==lastQueueError || Date.now()-lastQueueErrorAt>=60000) {
       console.error('MenuCase translation queue:',reason);
       lastQueueError=reason;
