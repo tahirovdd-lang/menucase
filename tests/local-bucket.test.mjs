@@ -63,7 +63,7 @@ test('real filesystem: existing restaurant migration persists queue and repairs 
   const env={BUCKET:bucket,TRANSLATOR_READY:()=>true,LOCAL_TRANSLATE:async(texts,target)=>texts.map(text=>translations[target][text===original?0:1])};
   await worker.migrateMenuContent(env);
   assert.equal((await bucket.list({prefix:'translation-job/'})).objects.length,1);
-  assert.ok(await bucket.get('translation-migration/menu-content-v8'));
+  assert.ok(await bucket.get('translation-migration/menu-content-v9'));
   for(let i=0;i<12;i++) assert.equal(await worker.processTranslationJob(env),true);
   const saved=await (await bucket.get(key)).json();
   for(const [code,values] of Object.entries(translations)) {

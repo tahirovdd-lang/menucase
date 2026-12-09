@@ -386,3 +386,38 @@ test('mixed known and unknown ingredient list retains all ingredients and only i
   assert.deepEqual(seen,['домашняя приправа']);
   assert.equal(result.descriptions.en,'Ingredients: Beetroot, White cabbage, Homemade seasoning');
 });
+
+test('all 47 names missing on production Guzar resolve in all six target languages without the model',async()=>{
+  const f=fixture(sectionCategories);await f.initialized;f.setReady(false);
+  f.env.LOCAL_TRANSLATE=async()=>{throw new Error('model offline');};
+  const missing=[
+    'Запеченная тыква с ростбифом','Жиз-биз из корейки с картофелем фри (1 кг)','Бефстроганов','Рибай (за 100 г)',
+    'Креветка с рукколой','Соба с курицей','Соба с говядиной','4 сыра (30 см)','Ветчина грибы (30 см)','Мясная BBQ (30 см)',
+    'Пепперони (30 см)','Фирменная пицца «GUZAR» (30 см)','Пицца «ФРИ» (30 см)','Цезарь с курицей (30 см)','Кальцоне (30 см)',
+    'Стейк сендвич с курицей','Стейк сендвич с говяжьей вырезкой','Мини бургер','Чизбургер','Дабл чизбургер',
+    'Картофель по-деревенски','Овощи гриль','Рис отварной','Картофель с грибами','Кутаб с мясом','Кутаб с сыром',
+    'Самса с мясом','Самса с тыквой','Хачапури по-аджарски','Овощной букет','Мясное ассорти','Фруктовое ассорти',
+    'Маринованное ассорти','Сельдь по-русски','Биточки куриные с картофельным пюре','Куриные наггетсы','Стрипсы куриные',
+    'Сырники творожные','Блинчики с топпингом (шоколадный, клубничный)','Десерт в ассортименте','Штрудель',
+    'Французские крепы (с вишней, с бананом и орехами)','Чизкейк орео','Ореховый пирог','Шоколадный фондан',
+    'Легкий и средний в ассортименте','Крепкий в ассортименте'
+  ];
+  assert.equal(missing.length,47);
+  for(const [i,name] of missing.entries()) {
+    const itemId='00000000-0000-4000-8000-'+String(i+100).padStart(12,'0');
+    await f.put('item/'+slug+'/'+itemId,{id:itemId,name,description:'',names:{},descriptions:{},category:'food',price:'50000',created:i+2});
+  }
+  await f.worker.migrateMenuContent(f.env);
+  const menu=await (await f.worker.fetch(new Request(origin+'/api/restaurants/'+slug),f.env)).json();
+  for(const item of menu.items.filter(i=>missing.includes(i.name))) {
+    for(const lang of codes) assert.equal(item.translationMissing[lang],0,item.name+' / '+lang);
+    assert.equal(item.price,'50000');
+  }
+  const pizza=menu.items.find(i=>i.name==='4 сыра (30 см)');
+  assert.equal(pizza.names.en,'4 cheeses (30 cm)');
+  const ribeye=menu.items.find(i=>i.name==='Рибай (за 100 г)');
+  assert.equal(ribeye.names.en,'Ribeye steak (per 100 g)');
+  const newDish=await (await f.save({name:'Пепперони (40 см)',description:''})).json();
+  assert.equal(newDish.item.names.en,'Pepperoni (40 cm)');
+  assert.ok(Object.values(newDish.item.translationMissing).every(n=>n===0));
+});

@@ -144,6 +144,54 @@ const dishNames=new Map(Object.entries({
   'вино':['Vino','Wine','Шароб','Şarap','葡萄酒','Vino'],
   'борщ':['Borsh','Borscht','Борш','Borş çorbası','罗宋汤','Borsch'],
   'маргарита':['Margarita','Margherita','Маргарита','Margherita','玛格丽塔','Margarita'],
+  'запеченная тыква с ростбифом':['Rostbifli pishirilgan qovoq','Roasted pumpkin with roast beef','Кадуи пухта бо ростбиф','Rozbifli fırınlanmış bal kabağı','烤南瓜配烤牛肉','Calabaza asada con roast beef'],
+  'жиз-биз из корейки с картофелем фри':['Kartoshka fri bilan koreykadan jiz-biz','Loin jiz-biz with French fries','Ҷиз-биз аз гӯшти корейка бо картошкаи фри','Patates kızartmalı sırt eti cızbız','里脊吉兹比兹配薯条','Jiz-biz de lomo con patatas fritas'],
+  'бефстроганов':['Befstroganov','Beef Stroganoff','Бефстроганов','Dana stroganof','俄式酸奶油牛肉','Stroganoff de ternera'],
+  'рибай':['Ribay steyki','Ribeye steak','Стейки рибай','Ribeye antrikot','肋眼牛排','Entrecot de ternera'],
+  'креветка с рукколой':['Rukkolali krevetka','Shrimp with arugula','Майгу бо руккола','Rokalı karides','虾配芝麻菜','Camarones con rúcula'],
+  'соба с курицей':['Tovuqli soba','Chicken soba noodles','Угрои соба бо мурғ','Tavuklu soba eriştesi','鸡肉荞麦面','Fideos soba con pollo'],
+  'соба с говядиной':['Mol goʻshtli soba','Beef soba noodles','Угрои соба бо гӯшти гов','Dana etli soba eriştesi','牛肉荞麦面','Fideos soba con ternera'],
+  '4 сыра':['4 xil pishloq','4 cheeses','4 навъи панир','4 peynirli','4 种奶酪','4 quesos'],
+  'ветчина грибы':['Vetchina va qoʻziqorin','Ham and mushrooms','Ветчина ва занбӯруғ','Jambon ve mantar','火腿蘑菇','Jamón y champiñones'],
+  'мясная bbq':['Goʻshtli BBQ','Meat BBQ','Гӯштӣ BBQ','Etli BBQ','BBQ 烤肉','Carne BBQ'],
+  'пепперони':['Pepperoni','Pepperoni','Пепперони','Pepperoni','意式辣香肠','Pepperoni'],
+  'фирменная пицца «guzar»':['GUZAR maxsus pitsasi','Signature GUZAR pizza','Питсаи махсуси GUZAR','GUZAR özel pizza','GUZAR 招牌披萨','Pizza especial GUZAR'],
+  'пицца «фри»':['Kartoshka fri pitsasi','French fries pizza','Питса бо картошкаи фри','Patates kızartmalı pizza','薯条披萨','Pizza con patatas fritas'],
+  'цезарь с курицей':['Tovuqli Sezar','Chicken Caesar','Сезар бо мурғ','Tavuklu Sezar','鸡肉凯撒','César con pollo'],
+  'цезарь с креветками':['Krevetkali Sezar','Shrimp Caesar','Сезар бо майгу','Karidesli Sezar','虾仁凯撒','César con camarones'],
+  'кальцоне':['Kaltsona','Calzone','Калтсоне','Calzone','意式半月披萨','Calzone'],
+  'стейк сендвич с курицей':['Tovuq steykli sendvich','Chicken steak sandwich','Сэндвич бо стейки мурғ','Tavuk biftekli sandviç','鸡排三明治','Sándwich de filete de pollo'],
+  'стейк сендвич с говяжьей вырезкой':['Mol lahm goʻshtli steyk sendvich','Beef tenderloin steak sandwich','Сэндвич бо гӯшти нарми гов','Dana bonfileli sandviç','牛里脊排三明治','Sándwich de solomillo de ternera'],
+  'мини бургер':['Mini burger','Mini burger','Мини-бургер','Mini burger','迷你汉堡','Mini hamburguesa'],
+  'чизбургер':['Chizburger','Cheeseburger','Чизбургер','Cheeseburger','芝士汉堡','Hamburguesa con queso'],
+  'дабл чизбургер':['Qoʻsh chizburger','Double cheeseburger','Чизбургери дукарата','Duble cheeseburger','双层芝士汉堡','Hamburguesa doble con queso'],
+  'картофель по-деревенски':['Qishloqcha kartoshka','Country-style potatoes','Картошкаи деҳқонӣ','Köy usulü patates','乡村风味土豆','Patatas rústicas'],
+  'овощи гриль':['Grilda pishirilgan sabzavotlar','Grilled vegetables','Сабзавоти грилшуда','Izgara sebzeler','烤蔬菜','Verduras a la parrilla'],
+  'рис отварной':['Qaynatilgan guruch','Boiled rice','Биринҷи обпаз','Haşlanmış pirinç','水煮米饭','Arroz hervido'],
+  'картофель с грибами':['Qoʻziqorinli kartoshka','Potatoes with mushrooms','Картошка бо занбӯруғ','Mantarlı patates','土豆配蘑菇','Patatas con champiñones'],
+  'кутаб с мясом':['Goʻshtli kutab','Meat qutab','Қутаб бо гӯшт','Etli kutab','肉馅古塔布薄饼','Qutab de carne'],
+  'кутаб с сыром':['Pishloqli kutab','Cheese qutab','Қутаб бо панир','Peynirli kutab','奶酪古塔布薄饼','Qutab de queso'],
+  'самса с мясом':['Goʻshtli somsa','Meat samsa','Самбӯсаи гӯштӣ','Etli samsa','肉馅烤包子','Samsa de carne'],
+  'самса с тыквой':['Qovoqli somsa','Pumpkin samsa','Самбӯсаи кадугӣ','Bal kabaklı samsa','南瓜馅烤包子','Samsa de calabaza'],
+  'хачапури по-аджарски':['Ajar usulidagi xachapuri','Adjarian khachapuri','Хачапурии адҷарӣ','Acara usulü haçapuri','阿扎尔式奶酪面包','Jachapuri de Adzharia'],
+  'овощной букет':['Sabzavot guldastasi','Vegetable bouquet','Гулдастаи сабзавотӣ','Sebze buketi','蔬菜拼盘','Ramo de verduras'],
+  'мясное ассорти':['Goʻsht assortisi','Assorted meats','Гӯштҳои гуногун','Karışık et tabağı','肉类拼盘','Surtido de carnes'],
+  'фруктовое ассорти':['Meva assortisi','Assorted fruits','Меваҳои гуногун','Karışık meyve tabağı','水果拼盘','Surtido de frutas'],
+  'маринованное ассорти':['Marinadlangan mahsulotlar assortisi','Assorted pickles','Маринадҳои гуногун','Karışık turşu tabağı','腌渍食品拼盘','Surtido de encurtidos'],
+  'сельдь по-русски':['Ruscha seld baligʻi','Russian-style herring','Моҳии селд ба тарзи русӣ','Rus usulü ringa balığı','俄式鲱鱼','Arenque al estilo ruso'],
+  'биточки куриные с картофельным пюре':['Kartoshka pyuresi bilan tovuq kotletlari','Chicken patties with mashed potatoes','Котлети мурғ бо пюреи картошка','Patates püreli tavuk köftesi','鸡肉饼配土豆泥','Tortitas de pollo con puré de patatas'],
+  'куриные наггетсы':['Tovuq naggetslari','Chicken nuggets','Наггетсҳои мурғ','Tavuk nugget','鸡块','Nuggets de pollo'],
+  'стрипсы куриные':['Tovuq stripslari','Chicken strips','Тасмаҳои гӯшти мурғ','Tavuk şeritleri','鸡柳','Tiras de pollo'],
+  'сырники творожные':['Tvorogli sirniklar','Cottage cheese pancakes','Сирники творогӣ','Lor peynirli pankek','俄式奶酪煎饼','Tortitas de requesón'],
+  'блинчики с топпингом (шоколадный, клубничный)':['Toppingli blinchiklar (shokoladli, qulupnayli)','Pancakes with topping (chocolate, strawberry)','Блинчикҳо бо топпинг (шоколадӣ, қулфинайӣ)','Soslu krep (çikolatalı, çilekli)','薄煎饼配浇料（巧克力、草莓）','Crepes con cobertura (chocolate, fresa)'],
+  'десерт в ассортименте':['Turli desertlar','Assorted desserts','Десертҳои гуногун','Çeşitli tatlılar','各式甜点','Postres variados'],
+  'штрудель':['Shtrudel','Strudel','Штрудел','Strudel','酥皮卷','Strudel'],
+  'французские крепы (с вишней, с бананом и орехами)':['Fransuz kreplari (olcha bilan, banan va yongʻoq bilan)','French crêpes (cherry, banana and nuts)','Крепҳои фаронсавӣ (бо олуболу ё бо банан ва чормағз)','Fransız krepleri (vişneli veya muz ve kuruyemişli)','法式可丽饼（樱桃口味或香蕉坚果口味）','Crepes franceses (cereza o plátano y frutos secos)'],
+  'чизкейк орео':['Oreo chizkeyki','Oreo cheesecake','Чизкейк бо Oreo','Oreo cheesecake','奥利奥芝士蛋糕','Tarta de queso Oreo'],
+  'ореховый пирог':['Yongʻoqli pirog','Nut pie','Пироги чормағзӣ','Kuruyemişli turta','坚果派','Tarta de frutos secos'],
+  'шоколадный фондан':['Shokoladli fondan','Chocolate fondant','Фондани шоколадӣ','Çikolatalı fondan','巧克力熔岩蛋糕','Fondant de chocolate'],
+  'легкий и средний в ассортименте':['Yengil va oʻrtacha turlari','Assorted light and medium','Навъҳои сабук ва миёна','Hafif ve orta çeşitler','多种淡味及中等浓度','Variedades suaves y medias'],
+  'крепкий в ассортименте':['Kuchli turlari','Assorted strong varieties','Навъҳои қавӣ','Sert çeşitler','多种浓味','Variedades fuertes'],
   'пиво':['Pivo','Beer','Пиво','Bira','啤酒','Cerveza']
 }));
 const normalizeName=text=>String(text??'').normalize('NFC').trim().toLowerCase().replace(/ё/g,'е').replace(/[‐‑–—]/g,'-').replace(/\s+/g,' ');
@@ -157,10 +205,12 @@ function knownName(source,target) {
     const labels=normalized.startsWith('бизнес')?['Biznes-lanch','Business lunch','Бизнес-ланч','İş yemeği','商务午餐','Menú del día']:['Kombo','Combo','Комбо','Kombo','套餐','Combo'];
     return labels[index]+' '+combo[1];
   }
-  const match=normalized.match(/^(.+?)\s+(\(?\d+(?:[.,]\d+)?\s*(?:ml|мл|l|л|g|г|kg|кг|cm|см|шт\.?)\)?)$/u);
+  const match=normalized.match(/^(.+?)\s+(\(?(?:за\s+)?\d+(?:[.,]\d+)?\s*(?:ml|мл|l|л|g|г|kg|кг|cm|см|шт\.?)\)?)$/u);
   if(!match) return '';
   const base=dishNames.get(match[1])?.[index]??ingredients.get(match[1])?.[index];
-  return base?base+' '+localizeUnits(match[2],target):'';
+  if(!base) return '';
+  const portion=match[2].replace(/за\s+/u,['har ','per ','барои ','her ','每','por '][index]);
+  return base+' '+localizeUnits(portion,target);
 
 }
 function usableName(value,target,source,allowIdentity=false) {
@@ -572,7 +622,7 @@ async function repairMenuItem(env,slug,id,targets=translationCodes,options={}) {
 }
 
 // A durable queue: saving the dish does not wait for CPU inference.
-const translationJobVersion=7;
+const translationJobVersion=8;
 const translationJobFingerprint=item=>hash(JSON.stringify([translationJobVersion,item.name,item.description??'',(item.markers??[]).map(marker=>marker.name)]));
 async function queueMenuTranslation(bucket,slug,item,{priority=0}={}) {
   if(!missingMenuTranslations(item)) return false;
@@ -614,7 +664,7 @@ async function reconcileMenuTranslations(env,{repairKnown=false}={}) {
 }
 async function migrateMenuContent(env) {
   const bucket=env.BUCKET;
-  const marker='translation-migration/menu-content-v8';
+  const marker='translation-migration/menu-content-v9';
   if(await bucket.get(marker)) return;
   await reconcileMenuTranslations(env,{repairKnown:true});
   await write(bucket,marker,{done:true});
@@ -638,7 +688,7 @@ async function processTranslationJob(env) {
   } while(cursor);
   // Prioritize freshly saved dishes, then fairly rotate through outstanding jobs.
   eligible.sort((a,b)=>(b.job.priority??0)-(a.job.priority??0) ||
-    (a.job.lastRun??0)-(b.job.lastRun??0) || (a.job.queuedAt??0)-(b.job.queuedAt??0));
+    (b.job.continuing??0)-(a.job.continuing??0) || (a.job.lastRun??0)-(b.job.lastRun??0) || (a.job.queuedAt??0)-(b.job.queuedAt??0));
   for(const {key,stored,job} of eligible) {
     if(!slugValid(job.slug) || !idValid(job.id) || !await read(bucket,'restaurant/'+job.slug)) {
       await bucket.delete(key);return true;
@@ -659,7 +709,7 @@ async function processTranslationJob(env) {
     // Long backoff prevents a repeatedly rejected translation from blocking new dishes.
     if(attempt>=6) {attempt=0;next=Date.now()+300000;}
     const priority=next?0:(job.priority??0);
-    await bucket.put(key,JSON.stringify({...job,target:nextTarget,batch,attempt,next,priority,lastRun:Date.now()}),{onlyIf:{etagMatches:stored.etag}});
+    await bucket.put(key,JSON.stringify({...job,target:nextTarget,batch,attempt,next,priority,continuing:next?0:(result.added>0?1:0),lastRun:Date.now()}),{onlyIf:{etagMatches:stored.etag}});
     return true;
   }
   return false;
