@@ -948,7 +948,8 @@ async function api(request, url, env, sections) {
       const object = await bucket.get('logo/'+slug);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Логотип не найден.',404);
     }
-    if (action === 'category-photo' && menuCategories.includes(id ?? '')) {
+    if (action === 'category-photo') {
+      if(!menuCategories.includes(id ?? '')) return error('Категория не найдена.',404);
       if(!categoryEnabled(restaurant,id)) return error('Фото категории не найдено.',404);
       const object=await bucket.get('category-photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache'}}) : error('Фото категории не найдено.',404);
@@ -1159,21 +1160,26 @@ async function api(request, url, env, sections) {
     await bucket.delete('logo/'+slug);
     return json({ok:true});
   }
-  if (action==='category-photo' && menuCategories.includes(id ?? '')) {
+  if (action==='category-photo') {
+    if(!menuCategories.includes(id ?? '')) return error('Категория не найдена.',404);
     const imageKey='category-photo/'+slug+'/'+id;
     if (method==='GET') {
       const object=await bucket.get(imageKey);
       return object?new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}):error('Фото категории не найдено.',404);
     }
     if (method==='POST') {
-      const file=(await request.formData()).get('photo');
-      if (!(file instanceof File) || !file.size || file.size>4194304) return error('Выберите фото до 4 МБ.',413);
+      if(Number(request.headers.get('Content-Length'))>4194304+4096) return error('Выберите фото до 4 МБ.',413);
+      let file;
+      try {file=(await request.formData()).get('photo');} catch {return error('Не удалось прочитать фотографию. Выберите файл ещё раз.');}
+      if (!(file instanceof File) || !file.size) return error('Выберите фотографию.');
+      if (file.size>4194304) return error('Выберите фото до 4 МБ.',413);
       const type=await photoInfo(file);
       if (!type) return error('Загрузите JPG, PNG или WebP.');
       await bucket.put(imageKey,file.stream(),{httpMetadata:{contentType:type}});
       return json({photo:'/api/restaurants/'+slug+'/category-photo/'+id});
     }
     if (method==='DELETE') {await bucket.delete(imageKey);return json({ok:true});}
+    return error('Действие не поддерживается.',405);
   }
   if (method === 'GET') {
     if (action==='appearance') {

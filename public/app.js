@@ -112,10 +112,15 @@ function categoryUrl(group,section) {
   return menuUrl+'?'+params;
 }
 
+function visibleCategories(visibility,entries,photos) {
+  return Object.keys(categories).filter(key=>visibility?.[key]!==false &&
+    (key!=='other' || photos?.[key] || entries.some(item=>item.category===key)));
+}
+
 function draw() {
   const filters=$('#filters');
   const scrollLeft=filters.scrollLeft;
-  const available=Object.keys(categories).filter(key=>restaurant?.categoryVisibility?.[key]!==false&&(!['other','business-lunch','combo'].includes(key)||items.some(item=>item.category===key)));
+  const available=visibleCategories(restaurant?.categoryVisibility,items,categoryPhotos);
   if(!available.includes(category)) {
     category=available[0]??null;selectedSection=null;index=0;
     if(category&&slug) history.replaceState(null,'',categoryUrl(category));
@@ -982,6 +987,32 @@ function menuQrCard(venue) {
   return card;
 }
 
+// Category covers only need to be large enough for the circular menu preview.
+async function prepareCategoryPhoto(file) {
+  if (!file?.size) throw new Error('Выберите фотографию.');
+  if (file.size>25*1024*1024) throw new Error('Выберите фотографию до 25 МБ.');
+  const url=URL.createObjectURL(file);
+  try {
+    const image=new Image();
+    image.src=url;
+    try {await image.decode();} catch {throw new Error('Не удалось открыть фотографию. Выберите JPG, PNG или WebP.');}
+    const size=Math.min(image.naturalWidth,image.naturalHeight);
+    if(!size) throw new Error('Не удалось открыть фотографию.');
+    const canvas=document.createElement('canvas');
+    canvas.width=canvas.height=Math.min(800,size);
+    const ctx=canvas.getContext('2d');
+    if(!ctx) throw new Error('Не удалось подготовить фотографию.');
+    ctx.fillStyle='#262921';
+    ctx.fillRect(0,0,canvas.width,canvas.height);
+    ctx.drawImage(image,(image.naturalWidth-size)/2,(image.naturalHeight-size)/2,size,size,0,0,canvas.width,canvas.height);
+    for(const quality of [.86,.72,.55]) {
+      const blob=await new Promise(resolve=>canvas.toBlob(resolve,'image/jpeg',quality));
+      if(blob?.size && blob.size<=512*1024) return blob;
+    }
+    throw new Error('Не удалось уменьшить фотографию. Выберите другой файл.');
+  } finally {URL.revokeObjectURL(url);}
+}
+
 async function manageMenu(venue,content) {
   const endpoint='/api/manage/'+venue.slug;
   let {items:entries,categoryVisibility:visibility={}}=await request(endpoint);
@@ -990,7 +1021,7 @@ async function manageMenu(venue,content) {
   }
   entries=entries.map(prepareEntry);
   const coverEditor=element('section','','admin-category-photos');
-  coverEditor.append(element('h3','Категории меню'),element('p','Включайте и выключайте категории для гостей. Позиции и фотографии сохраняются. Обложки: JPG, PNG или WebP до 4 МБ.'));
+  coverEditor.append(element('h3','Категории меню'),element('p','Включайте и выключайте категории для гостей. Позиции и фотографии сохраняются. Обложки: JPG, PNG или WebP до 25 МБ. Фото автоматически обрезается до квадрата и уменьшается для загрузки.'));
   for (const key of Object.keys(categories)) {
     const row=element('div','','admin-toolbar');
     const label=element('strong',t(key));
@@ -1014,20 +1045,31 @@ async function manageMenu(venue,content) {
     const preview=element('img');
     preview.style.cssText='width:76px;height:76px;object-fit:cover;border-radius:50%';
     const photoUrl=endpoint+'/category-photo/'+key;
-    preview.src=photoUrl;
+    preview.alt='Фото категории '+t(key);
+    preview.hidden=true;
+    preview.onload=()=>preview.hidden=false;
     preview.onerror=()=>preview.hidden=true;
+    preview.src=photoUrl;
     const file=element('input');
     file.type='file';
     file.accept='image/jpeg,image/png,image/webp';
     file.setAttribute('aria-label','Фото категории '+t(key));
     const save=button('Сохранить фото',async()=>{
-      if (!file.files?.[0]) throw new Error('Выберите фотографию.');
-      const data=new FormData();
-      data.append('photo',file.files[0]);
-      await request(endpoint+'/category-photo/'+key,{method:'POST',body:data});
-      preview.src=photoUrl+'?v='+Date.now();
-      preview.hidden=false;
-      status.textContent='Фото категории обновлено.';
+      save.disabled=true;
+      remove.disabled=true;
+      file.disabled=true;
+      try {
+        status.textContent='Подготовка фото категории «'+t(key)+'»…';
+        const photo=await prepareCategoryPhoto(file.files?.[0]);
+        const data=new FormData();
+        data.append('photo',photo,'category.jpg');
+        status.textContent='Загрузка фото категории «'+t(key)+'»…';
+        const result=await request(photoUrl,{method:'POST',body:data});
+        if(!result.photo) throw new Error('Сервер не подтвердил сохранение фото. Обновите приложение.');
+        preview.src=photoUrl+'?v='+Date.now();
+        file.value='';
+        status.textContent='Фото категории «'+t(key)+'» обновлено.';
+      } finally {save.disabled=false;remove.disabled=false;file.disabled=false;}
     });
     const remove=button('Удалить фото',async()=>{
       await request(endpoint+'/category-photo/'+key,{method:'DELETE'});
