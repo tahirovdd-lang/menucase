@@ -13,6 +13,9 @@ const random = () => crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID
 const hash = async value => [...new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))].map(n => n.toString(16).padStart(2,'0')).join('');
 const sessionKey = async token => 'session/' + await hash(token);
 const idValid = value => /^[a-f0-9-]{36}$/.test(value);
+const menuCategories=['food','drinks','alcohol','other'];
+const categoryEnabled=(venue,key)=>venue?.categoryVisibility?.[key]!==false;
+const categoryVisibility=venue=>Object.fromEntries(menuCategories.map(key=>[key,categoryEnabled(venue,key)]));
 
 async function createRestaurant(bucket,baseSlug,details) {
   for (let number=1;number<=100;number++) {
@@ -669,7 +672,7 @@ async function publicOrder(request,env,slug,id) {
     seen.add(line.id);
     const item=await read(bucket,'item/'+slug+'/'+line.id);
     const price=orderPrice(item?.price);
-    if(!item||item.category==='other'||price===null||s.stopList.includes(line.id)) return error('Позиция больше недоступна. Обновите меню.',409);
+    if(!item||item.category==='other'||!categoryEnabled(venue,item.category)||price===null||s.stopList.includes(line.id)) return error('Позиция больше недоступна. Обновите меню.',409);
     if(line.price!==price) return error('Цена изменилась. Обновите меню.',409);
     const note=orderText(line.comment??'',200);
     if(note===null) return error('Слишком длинный комментарий.');
@@ -946,6 +949,7 @@ async function api(request, url, env, sections) {
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Логотип не найден.',404);
     }
     if (action === 'category-photo' && ['food','drinks','alcohol','other'].includes(id ?? '')) {
+      if(!categoryEnabled(restaurant,id)) return error('Фото категории не найдено.',404);
       const object=await bucket.get('category-photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache'}}) : error('Фото категории не найдено.',404);
     }
@@ -953,13 +957,13 @@ async function api(request, url, env, sections) {
       const object = await bucket.get('photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Фото не найдено.',404);
     }
-    const items = (await menuItems(bucket,prefix)).map(withKnownContent);
+    const items = (await menuItems(bucket,prefix)).filter(item=>categoryEnabled(restaurant,item.category)).map(withKnownContent);
     const categoryPhotos={};
     for (const category of ['food','drinks','alcohol','other']) {
-      if (await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
+      if (categoryEnabled(restaurant,category)&&await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
     }
     const logo = await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
-    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),ordering:publicOrdering(restaurant,env)},items,categoryPhotos});
+    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),ordering:publicOrdering(restaurant,env),categoryVisibility:categoryVisibility(restaurant)},items,categoryPhotos});
   }
   const token = cookieValue(request,'menu_session');
   const session = token && /^[a-f0-9]{64}$/.test(token) && await read(bucket,await sessionKey(token));
@@ -1083,6 +1087,18 @@ async function api(request, url, env, sections) {
   const venue = await read(bucket,'restaurant/'+slug);
   if (!canManageVenue(venue)) return error('Нет доступа к этому ресторану.',403);
   if (['orders','ordering'].includes(action)) return manageOrders(request,env,venue,owner,identity,action,id);
+  if(action==='category-visibility') {
+    if(method==='GET') return json({categoryVisibility:categoryVisibility(venue)});
+    if(method!=='POST') return error('Действие не поддерживается.',405);
+    let body;
+    try {body=await orderBody(request);} catch {return error('Некорректный запрос.');}
+    if(!body||!menuCategories.includes(body.category)||typeof body.enabled!=='boolean') return error('Укажите категорию и её состояние.');
+    const key='restaurant/'+slug,stored=await bucket.get(key),current=stored&&await stored.json();
+    if(!canManageVenue(current)) return error('Нет доступа к этому ресторану.',403);
+    const next={...categoryVisibility(current),[body.category]:body.enabled};
+    const saved=await bucket.put(key,JSON.stringify({...current,categoryVisibility:next}),{onlyIf:{etagMatches:stored.etag}});
+    return saved?json({categoryVisibility:next}):error('Настройки изменились. Повторите действие.',409);
+  }
   if(action==='import-menu'&&method==='POST') {
     // Validate the complete import before writing anything. Never overwrite existing menu entries.
     const length=Number(request.headers.get('Content-Length'));
@@ -1145,6 +1161,10 @@ async function api(request, url, env, sections) {
   }
   if (action==='category-photo' && ['food','drinks','alcohol','other'].includes(id ?? '')) {
     const imageKey='category-photo/'+slug+'/'+id;
+    if (method==='GET') {
+      const object=await bucket.get(imageKey);
+      return object?new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}):error('Фото категории не найдено.',404);
+    }
     if (method==='POST') {
       const file=(await request.formData()).get('photo');
       if (!(file instanceof File) || !file.size || file.size>4194304) return error('Выберите фото до 4 МБ.',413);
@@ -1160,7 +1180,7 @@ async function api(request, url, env, sections) {
       const logo=await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
       return json({restaurant:{logo:menuLogo(slug,logo)}});
     }
-    return json({items:await menuItems(bucket,prefix)});
+    return json({items:await menuItems(bucket,prefix),categoryVisibility:categoryVisibility(venue)});
   }
   const existingId=idValid(action ?? '');
   if (method==='POST' && action==='translate') {

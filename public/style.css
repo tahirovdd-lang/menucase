@@ -278,3 +278,10 @@ form{display:grid;gap:12px;margin:1rem 0}label{display:grid;gap:.35rem;color:var
 .order-admin-card .actions{flex-wrap:wrap}
 .order-admin-list{margin-top:16px}
 @media(max-width:480px){.order-cart-bar{gap:6px}.order-cart-bar :is(button,a){font-size:.8rem;padding:.65rem .7rem}.order-dialog{max-height:94dvh}.has-order-bar{padding-bottom:135px}}
+
+/* Category visibility preserves the existing cover editor and switch styling. */
+.admin-category-row{padding:.75rem 0;border-bottom:1px solid #ffffff20}
+.admin-category-heading{display:flex;align-items:center;gap:.8rem;flex-wrap:wrap;flex:1 1 245px}
+.admin-category-heading strong{min-width:84px}
+.category-switch{white-space:nowrap}
+.category-switch input{flex-shrink:0}

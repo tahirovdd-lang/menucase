@@ -83,7 +83,7 @@ async function attempt(run) {
   try { await run(); }
   catch (error) { status.textContent = error.message; }
 }
-const visibleItems = () => items.filter(item=>item.category===category &&
+const visibleItems = () => items.filter(item=>restaurant?.categoryVisibility?.[item.category]!==false && item.category===category &&
   (!selectedSection || item.section===selectedSection));
 function updateSelection() {
   const list = visibleItems();
@@ -114,7 +114,12 @@ function categoryUrl(group,section) {
 
 function draw() {
   const filters=$('#filters');
-  filters.replaceChildren(...Object.keys(categories).filter(key=>key!=='other'||items.some(item=>item.category==='other')).map(key=>{
+  const available=Object.keys(categories).filter(key=>restaurant?.categoryVisibility?.[key]!==false&&(key!=='other'||items.some(item=>item.category==='other')));
+  if(!available.includes(category)) {
+    category=available[0]??null;selectedSection=null;index=0;
+    if(category&&slug) history.replaceState(null,'',categoryUrl(category));
+  }
+  filters.replaceChildren(...available.map(key=>{
     const filter=button(t(key),()=>{
       if (key===category) return;
       category=key;
@@ -962,19 +967,36 @@ function menuQrCard(venue) {
 
 async function manageMenu(venue,content) {
   const endpoint='/api/manage/'+venue.slug;
-  let {items:entries}=await request(endpoint);
+  let {items:entries,categoryVisibility:visibility={}}=await request(endpoint);
   function prepareEntry(entry) {
     return entry.photoId ? {...entry,photo:endpoint+'/photo/'+entry.photoId} : entry;
   }
   entries=entries.map(prepareEntry);
   const coverEditor=element('section','','admin-category-photos');
-  coverEditor.append(element('h3','Фотографии категорий'),element('p','Загрузите обложки категорий. JPG, PNG или WebP до 4 МБ.'));
+  coverEditor.append(element('h3','Категории меню'),element('p','Включайте и выключайте категории для гостей. Позиции и фотографии сохраняются. Обложки: JPG, PNG или WebP до 4 МБ.'));
   for (const key of Object.keys(categories)) {
     const row=element('div','','admin-toolbar');
     const label=element('strong',t(key));
+    const state=element('span',visibility[key]!==false?'Включена':'Выключена','admin-muted');
+    const control=element('input');control.type='checkbox';control.setAttribute('role','switch');
+    control.setAttribute('aria-label','Категория '+t(key));
+    control.checked=visibility[key]!==false;
+    const toggle=element('label','','restaurant-switch category-switch');toggle.append(control,state);
+    const heading=element('div','','admin-category-heading');heading.append(label,toggle);
+    control.onchange=async()=>{
+      control.disabled=true;
+      await attempt(async()=>{
+        const result=await request(endpoint+'/category-visibility',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({category:key,enabled:control.checked})});
+        visibility=result.categoryVisibility;
+        status.textContent=t(key)+' · '+(visibility[key]?'категория включена':'категория выключена');
+      });
+      control.checked=visibility[key]!==false;
+      state.textContent=control.checked?'Включена':'Выключена';
+      control.disabled=false;
+    };
     const preview=element('img');
     preview.style.cssText='width:76px;height:76px;object-fit:cover;border-radius:50%';
-    const photoUrl='/api/restaurants/'+venue.slug+'/category-photo/'+key;
+    const photoUrl=endpoint+'/category-photo/'+key;
     preview.src=photoUrl;
     preview.onerror=()=>preview.hidden=true;
     const file=element('input');
@@ -995,7 +1017,8 @@ async function manageMenu(venue,content) {
       preview.hidden=true;
       status.textContent='Фото категории удалено.';
     },'quiet');
-    row.append(label,preview,file,save,remove);
+    row.classList.add('admin-category-row');
+    row.append(heading,preview,file,save,remove);
     coverEditor.append(row);
   }
   const list=element('ul','','admin-items');
@@ -1356,9 +1379,9 @@ let orderDialog,orderPoll;
 function cartItems() {
  return Object.entries(cart).map(([id,line])=>({item:items.find(x=>x.id===id),id,quantity:line?.quantity,comment:line?.comment||''})).filter(x=>Number.isInteger(x.quantity)&&x.quantity>0&&x.quantity<=99);
 }
-function orderAvailable(item) {return item&&item.category!=='other'&&orderAmount(item.price)!==null&&!restaurant?.ordering?.stopList?.includes(item.id);}
+function orderAvailable(item) {return item&&item.category!=='other'&&restaurant?.categoryVisibility?.[item.category]!==false&&orderAmount(item.price)!==null&&!restaurant?.ordering?.stopList?.includes(item.id);}
 function orderButtons(item) {
- if(!restaurant?.ordering?.enabled||item.category==='other') return null;
+ if(!restaurant?.ordering?.enabled||item.category==='other'||restaurant?.categoryVisibility?.[item.category]===false) return null;
  const area=element('div','','order-item-actions');
  if(!restaurant.ordering.open) {area.append(element('small',ow(30)));return area;}
  if(!orderAvailable(item)) {area.append(element('small',ow(31)));return area;}
