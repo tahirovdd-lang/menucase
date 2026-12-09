@@ -16,6 +16,9 @@ const idValid = value => /^[a-f0-9-]{36}$/.test(value);
 const menuCategories=['food','drinks','alcohol','business-lunch','combo','other'];
 const categoryEnabled=(venue,key)=>venue?.categoryVisibility?.[key]!==false;
 const categoryVisibility=venue=>Object.fromEntries(menuCategories.map(key=>[key,categoryEnabled(venue,key)]));
+const lunchTimeValid=value=>typeof value==='string'&&/^(?:[01]\d|2[0-3]):[0-5]\d$/.test(value);
+const validLunchHours=value=>Boolean(value&&['weekdays','daily','weekends'].includes(value.days)&&lunchTimeValid(value.from)&&lunchTimeValid(value.to)&&value.from<value.to);
+const lunchHours=venue=>validLunchHours(venue?.businessLunchHours)?venue.businessLunchHours:null;
 
 async function createRestaurant(bucket,baseSlug,details) {
   for (let number=1;number<=100;number++) {
@@ -964,7 +967,7 @@ async function api(request, url, env, sections) {
       if (categoryEnabled(restaurant,category)&&await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
     }
     const logo = await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
-    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),ordering:publicOrdering(restaurant,env),categoryVisibility:categoryVisibility(restaurant)},items,categoryPhotos});
+    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),ordering:publicOrdering(restaurant,env),categoryVisibility:categoryVisibility(restaurant),businessLunchHours:categoryEnabled(restaurant,'business-lunch')?lunchHours(restaurant):null},items,categoryPhotos});
   }
   const token = cookieValue(request,'menu_session');
   const session = token && /^[a-f0-9]{64}$/.test(token) && await read(bucket,await sessionKey(token));
@@ -1100,6 +1103,18 @@ async function api(request, url, env, sections) {
     const saved=await bucket.put(key,JSON.stringify({...current,categoryVisibility:next}),{onlyIf:{etagMatches:stored.etag}});
     return saved?json({categoryVisibility:next}):error('Настройки изменились. Повторите действие.',409);
   }
+  if(action==='business-lunch-hours') {
+    if(method==='GET') return json({businessLunchHours:lunchHours(venue)});
+    if(method!=='POST') return error('Действие не поддерживается.',405);
+    let body;
+    try {body=await orderBody(request);} catch {return error('Некорректный запрос.');}
+    if(!body||!Object.hasOwn(body,'hours')||(body.hours!==null&&!validLunchHours(body.hours))) return error('Укажите дни и корректное время начала и окончания.');
+    const key='restaurant/'+slug,stored=await bucket.get(key),current=stored&&await stored.json();
+    if(!canManageVenue(current)) return error('Нет доступа к этому ресторану.',403);
+    const hours=body.hours===null?null:{days:body.hours.days,from:body.hours.from,to:body.hours.to};
+    const saved=await bucket.put(key,JSON.stringify({...current,businessLunchHours:hours}),{onlyIf:{etagMatches:stored.etag}});
+    return saved?json({businessLunchHours:hours}):error('Настройки изменились. Повторите действие.',409);
+  }
   if(action==='import-menu'&&method==='POST') {
     // Validate the complete import before writing anything. Never overwrite existing menu entries.
     const length=Number(request.headers.get('Content-Length'));
@@ -1186,7 +1201,7 @@ async function api(request, url, env, sections) {
       const logo=await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
       return json({restaurant:{logo:menuLogo(slug,logo)}});
     }
-    return json({items:await menuItems(bucket,prefix),categoryVisibility:categoryVisibility(venue)});
+    return json({items:await menuItems(bucket,prefix),categoryVisibility:categoryVisibility(venue),businessLunchHours:lunchHours(venue)});
   }
   const existingId=idValid(action ?? '');
   if (method==='POST' && action==='translate') {

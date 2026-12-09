@@ -117,6 +117,21 @@ function visibleCategories(visibility,entries,photos) {
     (key!=='other' || photos?.[key] || entries.some(item=>item.category===key)));
 }
 
+const lunchDayLabels={
+  ru:{weekdays:'По будням',daily:'Ежедневно',weekends:'По выходным'},
+  uz:{weekdays:'Ish kunlari',daily:'Har kuni',weekends:'Dam olish kunlari'},
+  en:{weekdays:'Weekdays',daily:'Every day',weekends:'Weekends'},
+  tg:{weekdays:'Рӯзҳои корӣ',daily:'Ҳар рӯз',weekends:'Рӯзҳои истироҳат'},
+  tr:{weekdays:'Hafta içi',daily:'Her gün',weekends:'Hafta sonu'},
+  zh:{weekdays:'工作日',daily:'每天',weekends:'周末'},
+  es:{weekdays:'De lunes a viernes',daily:'Todos los días',weekends:'Fines de semana'}
+};
+function lunchHoursText(hours,code) {
+  if(!hours) return '';
+  const label=lunchDayLabels[code]?.[hours.days];
+  return label?label+' · '+hours.from+'–'+hours.to:'';
+}
+
 function draw() {
   const filters=$('#filters');
   const scrollLeft=filters.scrollLeft;
@@ -158,6 +173,10 @@ function draw() {
     if(activeBounds.left<rowBounds.left+6) filters.scrollLeft+=activeBounds.left-rowBounds.left-6;
     else if(activeBounds.right>rowBounds.right-6) filters.scrollLeft+=activeBounds.right-rowBounds.right+6;
   }
+  const hoursLine=$('#category-hours');
+  const hoursText=category==='business-lunch'?lunchHoursText(restaurant?.businessLunchHours,languageCode):'';
+  hoursLine.textContent=hoursText;
+  hoursLine.hidden=!hoursText;
   const subcategories=$('#subcategories');
   const sections=sectionsFor(category).filter(section=>items.some(item=>item.category===category && item.section===section));
   subcategories.hidden=!sections.length;
@@ -1015,7 +1034,7 @@ async function prepareCategoryPhoto(file) {
 
 async function manageMenu(venue,content) {
   const endpoint='/api/manage/'+venue.slug;
-  let {items:entries,categoryVisibility:visibility={}}=await request(endpoint);
+  let {items:entries,categoryVisibility:visibility={},businessLunchHours:hours}=await request(endpoint);
   function prepareEntry(entry) {
     return entry.photoId ? {...entry,photo:endpoint+'/photo/'+entry.photoId} : entry;
   }
@@ -1078,6 +1097,33 @@ async function manageMenu(venue,content) {
     },'quiet');
     row.classList.add('admin-category-row');
     row.append(heading,preview,file,save,remove);
+    if(key==='business-lunch') {
+      const schedule=element('div','','admin-lunch-hours');
+      schedule.append(element('strong','График бизнес-ланча'));
+      const days=element('select');
+      days.setAttribute('aria-label','Дни бизнес-ланча');
+      for(const [value,label] of [['','Не показывать график'],['weekdays','По будням'],['daily','Ежедневно'],['weekends','По выходным']]) {
+        const option=element('option',label);option.value=value;days.append(option);
+      }
+      days.value=hours?.days??'';
+      const start=element('input'),end=element('input');
+      start.type=end.type='time';
+      start.setAttribute('aria-label','Начало бизнес-ланча');end.setAttribute('aria-label','Окончание бизнес-ланча');
+      start.value=hours?.from??'11:00';end.value=hours?.to??'16:00';
+      const sync=()=>{start.disabled=end.disabled=!days.value;};
+      days.onchange=sync;sync();
+      const saveHours=button('Сохранить график',async()=>{
+        saveHours.disabled=true;
+        try {
+          const value=days.value?{days:days.value,from:start.value,to:end.value}:null;
+          const result=await request(endpoint+'/business-lunch-hours',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({hours:value})});
+          hours=result.businessLunchHours;
+          status.textContent=hours?'График бизнес-ланча сохранён.':'График бизнес-ланча скрыт.';
+        } finally {saveHours.disabled=false;}
+      });
+      schedule.append(days,start,end,saveHours);
+      row.append(schedule);
+    }
     coverEditor.append(row);
   }
   const list=element('ul','','admin-items');

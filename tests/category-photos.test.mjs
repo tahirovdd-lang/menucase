@@ -74,3 +74,36 @@ test('business lunch and combo cover upload, preview, hide, restore, replace, de
   assert.equal((await upload('/api/manage/guzar/category-photo/wrong','admin')).status,404);
   assert.equal((await req('/api/restaurants/guzar/category-photo/wrong')).status,404);
 });
+
+test('business lunch schedule is optional, localized, persisted per restaurant and hidden with the category',async t=>{
+  const format=new Function(src.slice(src.indexOf('const lunchDayLabels='),src.indexOf('function draw()'))+';return lunchHoursText;')();
+  const hours={days:'weekdays',from:'11:00',to:'16:00'};
+  assert.equal(format(hours,'ru'),'По будням · 11:00–16:00');
+  for(const lang of ['uz','en','tg','tr','zh','es']) assert.match(format(hours,lang),/11:00–16:00/);
+  assert.equal(format(null,'ru'),'');
+  const dir=await mkdtemp(join(tmpdir(),'menucase-lunch-hours-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const bucket=await createLocalBucket(dir),worker=app({},sectionCategories),env={BUCKET:bucket,OWNER_TELEGRAM_ID:'111'};
+  const put=(k,v)=>bucket.put(k,JSON.stringify(v));
+  for(const [slug,admin] of [['guzar','222'],['other','333']]) await put('restaurant/'+slug,{slug,name:slug,admins:['telegram:'+admin],enabled:true});
+  const tokens={admin:'a'.repeat(64),other:'b'.repeat(64)};
+  for(const [who,id] of [['admin','222'],['other','333']])await put('session/'+createHash('sha256').update(tokens[who]).digest('hex'),{telegramId:id,expires:Date.now()+600000});
+  const origin='https://menu.test';
+  const req=(path,who,body)=>worker.fetch(new Request(origin+path,{method:body?'POST':'GET',headers:{...(who?{Cookie:'menu_session='+tokens[who]}:{}),...(body?{Origin:origin,'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined}),env);
+  const path='/api/manage/guzar/business-lunch-hours',publicPath='/api/restaurants/guzar';
+  const guest=async()=> (await (await req(publicPath)).json()).restaurant;
+  assert.equal((await guest()).businessLunchHours,null);
+  assert.equal((await req(path,'other',{hours})).status,403);
+  assert.equal((await req(path,'admin',{hours:{...hours,from:'18:00'}})).status,400);
+  assert.equal((await req(path,'admin',{hours})).status,200);
+  assert.deepEqual((await guest()).businessLunchHours,hours);
+  assert.equal((await (await req('/api/restaurants/other')).json()).restaurant.businessLunchHours,null);
+  const toggle=enabled=>req('/api/manage/guzar/category-visibility','admin',{category:'business-lunch',enabled});
+  assert.equal((await toggle(false)).status,200);
+  assert.equal((await guest()).businessLunchHours,null);
+  assert.deepEqual((await (await req(path,'admin')).json()).businessLunchHours,hours);
+  assert.equal((await toggle(true)).status,200);
+  assert.deepEqual((await guest()).businessLunchHours,hours);
+  assert.equal((await req(path,'admin',{hours:null})).status,200);
+  assert.equal((await guest()).businessLunchHours,null);
+});

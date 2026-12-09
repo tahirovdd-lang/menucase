@@ -286,3 +286,8 @@ form{display:grid;gap:12px;margin:1rem 0}label{display:grid;gap:.35rem;color:var
 .admin-category-heading strong{min-width:84px}
 .category-switch{white-space:nowrap}
 .category-switch input{flex-shrink:0}
+
+#category-hours{margin:.7rem auto 0;text-align:center;color:var(--accent);font-size:clamp(.9rem,1.5vw,1.1rem);padding:0 1rem}
+.admin-lunch-hours{display:flex;align-items:center;gap:.6rem;flex-wrap:wrap;flex:1 1 100%;padding:.65rem 0}
+.admin-lunch-hours select{width:auto;max-width:100%}
+.admin-lunch-hours input[type=time]{width:auto;min-width:0}
