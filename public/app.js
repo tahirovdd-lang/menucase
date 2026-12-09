@@ -45,6 +45,8 @@ let categoryPhotos={};
 const dishName=item=>item?.names?.[languageCode]?.trim() || item?.name || '';
 const dishDescription=item=>item?.descriptions?.[languageCode]?.trim() || item?.description || '';
 const ingredientName=marker=>marker?.names?.[languageCode]?.trim() || marker?.name || '';
+const priceText=(price,code=languageCode)=>String(price??'').replace(/(^|\s)(?:сум(?:ов)?|so[ʻ’']?m|UZS)$/iu,(_,space)=>space+({ru:'сум',uz:'soʻm',en:'UZS',tg:'сӯм',tr:'UZS',zh:'苏姆',es:'UZS'}[code]??'сум'));
+const missingCount=(entry,code)=>code==='ru'?0:code?Number(entry.translationMissing?.[code]??0):Object.values(entry.translationMissing??{}).reduce((total,n)=>total+Number(n||0),0);
 
 function element(tag,text,className) {
   const node = document.createElement(tag);
@@ -103,7 +105,7 @@ function updateSelection() {
   $('#next').hidden = index>=list.length-1;
   const details = $('#details');
   details.replaceChildren(element('h2',item ? dishName(item) : t('empty')));
-  if (item) {details.append(element('p',dishDescription(item)),element('span',item.price,'price'));const action=orderButtons(item);if(action)details.append(action);}
+  if (item) {details.append(element('p',dishDescription(item)),element('span',priceText(item.price),'price'));const action=orderButtons(item);if(action)details.append(action);}
 }
 function categoryUrl(group,section) {
   const params=new URLSearchParams();
@@ -362,13 +364,13 @@ function showDish(item) {
     main.replaceChildren(page);
     return;
   }
-  document.title=dishName(item)+' · На столе';
+  document.title=dishName(item)+' · MenuCase';
   const layout=element('div','','dish-layout');
   const copy=element('div','','dish-copy');
   const categoryName=sectionName(item.section) ?? t(item.category);
   copy.append(element('p',categoryName,'eyebrow'),element('h1',dishName(item)));
   if (dishDescription(item)) copy.append(element('p',dishDescription(item)));
-  copy.append(element('span',item.price,'price'));
+  copy.append(element('span',priceText(item.price),'price'));
   const action=orderButtons(item);if(action)copy.append(action);
   const nutrition=dishNutrition(item.nutrition);
   if (nutrition) copy.append(nutrition);
@@ -709,7 +711,7 @@ function admin(action,data) {
   return request('/api/admin',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({action,...data})});
 }
 
-function markerEditor(item,photoField) {
+function markerEditor(item,photoField,photoControls) {
   const editor=element('section','','marker-editor');
   const frame=element('div','','marker-preview');
   const photo=element('img');
@@ -738,17 +740,43 @@ function markerEditor(item,photoField) {
       },'quiet')));
     });
   }
-  if (item?.photo) photo.src=item.photo;
-  frame.hidden=!item?.photo;
-  photoField.querySelector('input').addEventListener('change',event=>{
-    if (previewUrl) URL.revokeObjectURL(previewUrl);
-    const file=event.target.files[0];
-    previewUrl=file ? URL.createObjectURL(file) : '';
-    const source=previewUrl || item?.photo;
+  const fileInput=photoField.querySelector('input');
+  const removePhoto=element('input');removePhoto.type='hidden';removePhoto.name='remove-photo';removePhoto.value='0';
+  const removeButton=button('Удалить фото',()=>{
+    if(fileInput.files?.[0]){
+      fileInput.value='';
+      if(previewUrl)URL.revokeObjectURL(previewUrl);
+      previewUrl='';
+    }else if(item?.photo)removePhoto.value='1';
+    updatePhoto();
+  },'quiet');
+  const undo=button('Вернуть сохранённое фото',()=>{
+    removePhoto.value='0';updatePhoto();
+  },'quiet');
+  const photoStatus=element('p','','admin-muted');
+  photoControls.append(removePhoto,row(removeButton,undo),photoStatus);
+  function updatePhoto(){
+    const saved=item?.photo&&removePhoto.value!=='1'?item.photo:'';
+    const source=previewUrl||saved;
     frame.hidden=!source;
-    if (source) photo.src=source;
-    else photo.removeAttribute('src');
+    if(source)photo.src=source;else photo.removeAttribute('src');
+    removeButton.hidden=!source;
+    undo.hidden=removePhoto.value!=='1'||!item?.photo;
+    photoStatus.textContent=previewUrl?'Выбрано новое фото.':saved?'Сохранённое фото.':
+      removePhoto.value==='1'?'Фото будет удалено после сохранения блюда.':'Фото не выбрано.';
+  }
+  fileInput.addEventListener('change',()=>{
+    if(previewUrl)URL.revokeObjectURL(previewUrl);
+    const file=fileInput.files?.[0];
+    previewUrl=file?URL.createObjectURL(file):'';
+    updatePhoto();
   });
+  updatePhoto();
+  // Revoke a temporary browser URL when the editor closes.
+  const cleanup=new MutationObserver(()=>{
+    if(!editor.isConnected){if(previewUrl)URL.revokeObjectURL(previewUrl);cleanup.disconnect();}
+  });
+  cleanup.observe(document.body,{childList:true,subtree:true});
   nameInput.addEventListener('keydown',event=>{if (event.key==='Enter') event.preventDefault();});
   frame.onclick=event=>{
     const value=nameInput.value.trim();
@@ -1159,7 +1187,22 @@ async function manageMenu(venue,content) {
   const importer=button('Импорт из Excel',()=>openImport(),'quiet');
   toolbar.append(search,add,repair,importer);
   const qr=element('div');
-  content.append(element('h2','Меню'),coverEditor,toolbar,editor,list,qr);
+  const progress=element('p','','admin-muted translation-progress');
+  progress.setAttribute('aria-live','polite');
+  content.append(element('h2','Меню'),coverEditor,toolbar,progress,editor,list,qr);
+  let refreshing=false;
+  const poll=setInterval(async()=>{
+    if(!list.isConnected){clearInterval(poll);return;}
+    if(refreshing||!editor.hidden||!entries.some(entry=>missingCount(entry)))return;
+    refreshing=true;
+    try{
+      const latest=await request(endpoint);
+      if(!list.isConnected||!editor.hidden)return;
+      const next=latest.items.map(prepareEntry);
+      if(JSON.stringify(entries)!==JSON.stringify(next)){entries=next;drawEntries();}
+    }catch{}finally{refreshing=false;}
+  },5000);
+
   filter.onchange=drawEntries;
   search.oninput=drawEntries;
   drawEntries();
@@ -1230,17 +1273,19 @@ async function manageMenu(venue,content) {
     updateSectionField(entry?.section ?? '');
     select.addEventListener('change',()=>updateSectionField());
     const photoField=field('Фото · JPG, PNG или WebP до 4 МБ','photo',{type:'file',required:false});
+    const photoControls=element('div','','dish-photo-controls');photoControls.append(photoField);
+    const markersField=markerEditor(entry,photoField,photoControls);
     const fields=form('Сохранить',[
       field('Название · русский','name',{value:entry?.name,maxlength:100}),
-      (()=>{const details=element('details','','translation-fields');details.append(element('summary','Переводы названий · открыть для проверки или редактирования'));for(const [code,lang] of Object.entries(languages)){if(code!=='ru')details.append(field('Название · '+lang.name,'name-'+code,{value:entry?.names?.[code],maxlength:100,required:false}));}return details;})(),
+      (()=>{const details=element('details','','translation-fields');details.append(element('summary','Переводы названий · открыть для проверки или редактирования'));for(const [code,lang] of Object.entries(languages)){if(code!=='ru')details.append(field('Название · '+lang.name,'name-'+code,{value:entry?.names?.[code],maxlength:240,required:false}));}return details;})(),
       categoryField,
       sectionField,
       field('Цена','price',{value:entry?.price,maxlength:32,placeholder:'45 000 сум'}),
       field('Описание · основной язык','description',{type:'textarea',value:entry?.description,maxlength:500,required:false}),
-      (()=>{const details=element('details','','translation-fields');details.append(element('summary','Переводы описаний · открыть для проверки или редактирования'));for(const [code,lang] of Object.entries(languages)){if(code!=='ru')details.append(field('Описание · '+lang.name,'description-'+code,{type:'textarea',value:entry?.descriptions?.[code],maxlength:500,required:false}));}return details;})(),
+      (()=>{const details=element('details','','translation-fields');details.append(element('summary','Переводы описаний · открыть для проверки или редактирования'));for(const [code,lang] of Object.entries(languages)){if(code!=='ru')details.append(field('Описание · '+lang.name,'description-'+code,{type:'textarea',value:entry?.descriptions?.[code],maxlength:1500,required:false}));}return details;})(),
       nutritionEditor(entry),
-      photoField,
-      markerEditor(entry,photoField)
+      photoControls,
+      markersField
     ],async data=>{
       const descriptions={};
       for (const code of Object.keys(languages)) if (code!=='ru') descriptions[code]=String(data.get('description-'+code) ?? '');
@@ -1258,6 +1303,18 @@ async function manageMenu(venue,content) {
       add.focus();
       status.textContent=(result.translationQueued||result.translationPending)?'Позиция сохранена. Перевод выполняется автоматически.':'Позиция сохранена.';
     });
+    // An editor opened before a background translation finished must never
+    // submit old translations as if they belonged to a changed Russian source.
+    for(const [source,prefix] of [['name','name-'],['description','description-']]) {
+      const input=fields.elements.namedItem(source);
+      let previous=input.value.trim();
+      input.addEventListener('input',()=>{
+        const value=input.value.trim();
+        if(value===previous)return;
+        previous=value;
+        for(const code of activeCodes)fields.elements.namedItem(prefix+code).value='';
+      });
+    }
     const translate=button('Перевести название и описание на все языки',async()=>{
       const name=fields.elements.namedItem('name')?.value?.trim();
       const description=fields.elements.namedItem('description')?.value?.trim();
@@ -1313,6 +1370,9 @@ async function manageMenu(venue,content) {
   }
 
   function drawEntries() {
+    const incomplete=entries.filter(entry=>missingCount(entry)).length;
+    const summary=entries.length?'Перевод: '+(entries.length-incomplete)+' из '+entries.length+' позиций готовы на всех 7 языках.':'';
+    if(progress.textContent!==summary)progress.textContent=summary;
     if (!entries.length) qr.replaceChildren();
     else if (!qr.firstChild) qr.append(menuQrCard(venue));
     list.replaceChildren();
@@ -1329,6 +1389,7 @@ async function manageMenu(venue,content) {
       } else thumb.setAttribute('aria-hidden','true');
       const copy=element('div','','admin-item-copy');
       copy.append(element('strong',entry.name),element('span',sectionName(entry.section) ?? t(entry.category),'admin-muted'));
+      if(missingCount(entry))copy.append(element('span','Перевод: '+(7-activeCodes.filter(code=>missingCount(entry,code)).length)+'/7 языков','admin-muted'));
       const actions=element('div','','actions');
       actions.append(button('Изменить',async()=>{const {items}=await request(endpoint);entries=items.map(prepareEntry);const latest=entries.find(item=>item.id===entry.id);if(latest)openEditor(latest);else drawEntries();},'quiet'),button('Удалить',async()=>{
         if (!confirm('Удалить «'+entry.name+'» из меню?')) return;
@@ -1444,7 +1505,7 @@ selector.onchange=()=>{
   applyLanguage();
   // Background translation may have finished since this menu was opened.
   if(slug && !adminPage && restaurant) request('/api/restaurants/'+slug).then(data=>{
-    items=data.items;restaurant=data.restaurant;renderCartBar();
+    items=data.items;restaurant=data.restaurant;categoryPhotos=data.categoryPhotos??{};renderCartBar();
     if(dishId) showDish(items.find(item=>item.id===dishId));
     else draw();
   }).catch(()=>{});
@@ -1736,16 +1797,27 @@ if (adminPage) {
   });
 } else if (slug) {
   refreshMenu().catch(error=>$('main').replaceChildren(element('h2',error.message)));
-  // Reflect live switches and working hours without reloading the guest's page or cart.
+  // Fetch completed translations while the guest is reading the menu; retain
+  // the selected dish, category and cart instead of reloading the page.
+  let menuPolling=false,lastFullRefresh=0;
   setInterval(async()=>{
-    if(!restaurant||document.hidden)return;
+    if(!restaurant||document.hidden||menuPolling)return;
+    menuPolling=true;
     try {
-      const {ordering}=await request('/api/restaurants/'+slug+'/ordering');
-      if(JSON.stringify(ordering)===JSON.stringify(restaurant.ordering))return;
-      restaurant.ordering=ordering;renderCartBar();
-      if(dishId)showDish(items.find(x=>x.id===dishId));else updateSelection();
-    }catch{}
-  },15000);
+      const pending=languageCode!=='ru'&&items.some(item=>missingCount(item,languageCode));
+      if(pending||Date.now()-lastFullRefresh>=15000){
+        const data=await request('/api/restaurants/'+slug);
+        lastFullRefresh=Date.now();
+        const selected=visibleItems()[index]?.id;
+        const before=JSON.stringify([restaurant,items,categoryPhotos]);
+        restaurant=data.restaurant;items=data.items;categoryPhotos=data.categoryPhotos??{};
+        if(before===JSON.stringify([restaurant,items,categoryPhotos]))return;
+        renderCartBar();
+        if(dishId)showDish(items.find(x=>x.id===dishId));
+        else {index=Math.max(0,visibleItems().findIndex(item=>item.id===selected));draw();}
+      }
+    }catch{}finally{menuPolling=false;}
+  },5000);
   request('/api/me').then(data=>{me=data;updateHeaderAccess();}).catch(()=>{});
 }
 

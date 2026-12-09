@@ -1,0 +1,41 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {mkdtemp,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
+import {createHash} from 'node:crypto';
+import {app} from '../server.mjs';
+import {createLocalBucket} from '../local-bucket.mjs';
+import {sectionCategories} from '../public/languages.js';
+
+test('dish photo is removable on save, replaceable, and cancelling an empty file preserves the saved photo',async t=>{
+  const dir=await mkdtemp(join(tmpdir(),'menucase-dish-photo-'));
+  t.after(()=>rm(dir,{recursive:true,force:true}));
+  const bucket=await createLocalBucket(dir),worker=app({},sectionCategories),env={BUCKET:bucket,OWNER_TELEGRAM_ID:'111'};
+  const put=(k,v)=>bucket.put(k,JSON.stringify(v));
+  const token='a'.repeat(64),outsider='b'.repeat(64),origin='https://menu.test';
+  await put('restaurant/test',{slug:'test',name:'Restaurant',enabled:true,admins:['telegram:222']});
+  for(const [key,id] of [[token,'222'],[outsider,'333']])await put('session/'+createHash('sha256').update(key).digest('hex'),{telegramId:id,expires:Date.now()+60000});
+  const png=Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aQ1sAAAAASUVORK5CYII=','base64');
+  const fields={name:'Плов',description:'Рис, говядина.',price:'45000 сум',category:'food',section:'hot',markers:JSON.stringify([{name:'Рис',x:30,y:40}]),names:'{}',descriptions:'{}'};
+  const save=(id,{photo,remove=false,who=token}={})=>{
+    const form=new FormData();for(const [key,value] of Object.entries(fields))form.set(key,value);
+    form.set('remove-photo',remove?'1':'0');
+    if(photo)form.set('photo',new Blob([png],{type:'image/png'}),'dish.png');
+    return worker.fetch(new Request(origin+'/api/manage/test/'+id,{method:'POST',headers:{Origin:origin,Cookie:'menu_session='+who},body:form}),env);
+  };
+  const created=await (await save('new',{photo:true})).json();
+  const {id,photoId}=created.item;
+  assert.ok(photoId);assert.ok(await bucket.get('photo/test/'+photoId));
+  const unchanged=await (await save(id)).json();assert.equal(unchanged.item.photoId,photoId);
+  assert.equal((await save(id,{remove:true,who:outsider})).status,403);
+  const deleted=await (await save(id,{remove:true})).json();
+  assert.equal(deleted.item.photoId,'');assert.equal(deleted.item.photo,'');
+  assert.equal(deleted.item.description,fields.description);
+  assert.equal(deleted.item.price,fields.price);
+  assert.equal(deleted.item.markers[0].name,'Рис');
+  assert.equal(await bucket.get('photo/test/'+photoId),null);
+  const restored=await (await save(id,{photo:true,remove:true})).json();
+  assert.ok(restored.item.photoId);assert.ok(await bucket.get('photo/test/'+restored.item.photoId));
+  assert.equal((await (await worker.fetch(new Request(origin+'/api/restaurants/test'),env)).json()).items[0].photo,restored.item.photo);
+});

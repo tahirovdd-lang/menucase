@@ -125,7 +125,8 @@ test('category switches hide guest menu and ordering without deleting restaurant
   assert.equal((await req(endpoint+'/category-photo/alcohol',{who:'one'})).status,200);
   let managed=await (await req(endpoint,{who:'one'})).json();
   assert.equal(managed.items.length,2);assert.equal(managed.categoryVisibility.alcohol,false);
-  assert.deepEqual(managed.items.find(x=>x.id===alcoholId),item);
+  assert.deepEqual(await (await bucket.get('item/one/'+alcoholId)).json(),item);
+  assert.equal(managed.items.find(x=>x.id===alcoholId).name,item.name);
   assert.equal((await (await req('/api/restaurants/two')).json()).restaurant.categoryVisibility.alcohol,true);
   await enable();
   const o=order();o.lines=[{id:alcoholId,quantity:1,price:80000}];o.total=95000;

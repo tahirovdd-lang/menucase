@@ -10,65 +10,69 @@ const script=fileURLToPath(new URL('./translation/worker.py',import.meta.url));
 const ready=()=>process.env.MENUCASE_LOCAL_TRANSLATION!=='0' &&
   existsSync(join(root,'ready-madlad-v1')) && existsSync(python) && existsSync(model);
 
-let active=false;
-let child=null;
-
-// No public listener, one CPU inference process at a time, with a hard deadline.
-async function translate(texts,target,{background=false}={}) {
-  if(!ready() || active) return [];
-  active=true;
-  try {
-    return await new Promise(resolve=>{
-      const values=texts.map(()=>'');
-      let pending='';
-      let finished=false;
-      let timer;
-      child=spawn(python,[script],{
-        env:{PATH:process.env.PATH,LANG:'C.UTF-8',MENUCASE_MODEL_PATH:model,OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1',
-          MKL_NUM_THREADS:'1',PYTHONUNBUFFERED:'1'},
-        stdio:['pipe','pipe','pipe']
-      });
-      const inference=child;
-      const done=()=>{
-        if(finished) return;
-        finished=true;
-        clearTimeout(timer);
-        child=null;
-        resolve(values);
-      };
-      let timedOut=false;
-      timer=setTimeout(()=>{timedOut=true;inference.kill('SIGKILL');},background?120000:40000);
-      inference.stdout.setEncoding('utf8');
-      inference.stdout.on('data',chunk=>{
-        pending+=chunk;
-        if(pending.length>16000){inference.kill('SIGKILL');return;}
-        const lines=pending.split('\n');
-        pending=lines.pop();
-        for(const line of lines) {
-          try {
-            const {index,value}=JSON.parse(line);
-            if(Number.isInteger(index) && index>=0 && index<values.length && typeof value==='string')
-              values[index]=value;
-          } catch {}
-        }
-      });
-      // Drain diagnostic output without leaking dish text or flooding main logs.
-      inference.stderr.resume();
-      inference.stdin.on('error',()=>{});
-      inference.on('error',done);
-      inference.on('close',code=>{
-        const count=values.filter(Boolean).length;
-        if(timedOut) console.warn('MenuCase: local translation timeout',target,count+'/'+values.length);
-        else if(code!==0 || !count) console.warn('MenuCase: local translation worker',target,'exit='+code,count+'/'+values.length);
-        else if(background) console.log('MenuCase: local translation',target,count+'/'+values.length);
-        done();
-      });
-      inference.stdin.end(JSON.stringify({texts,target}));
-    });
-  } finally {active=false;}
+let child=null, pending=null, idleTimer=null, sequence=0;
+function settle(process,kill=false) {
+  if(pending?.process!==process) return;
+  const job=pending;pending=null;clearTimeout(job.timer);
+  if(kill && child===process) {child=null;process.kill('SIGKILL');}
+  if(child===process) {
+    idleTimer=setTimeout(()=>{if(!pending&&child===process){child=null;process.kill();}},60000);
+    idleTimer.unref();
+  }
+  job.resolve(job.values);
+}
+function worker() {
+  if(child) return child;
+  const process=spawn(python,[script,'--serve'],{
+    env:{PATH:globalThis.process.env.PATH,LANG:'C.UTF-8',MENUCASE_MODEL_PATH:model,
+      OPENBLAS_NUM_THREADS:'1',OMP_NUM_THREADS:'1',MKL_NUM_THREADS:'1',PYTHONUNBUFFERED:'1'},
+    stdio:['pipe','pipe','pipe']
+  });
+  child=process;
+  let buffer='';
+  process.stdout.setEncoding('utf8');
+  process.stdout.on('data',chunk=>{
+    buffer+=chunk;
+    if(buffer.length>64000){settle(process,true);return;}
+    const lines=buffer.split('\n');buffer=lines.pop();
+    for(const line of lines) {
+      let message;
+      try {message=JSON.parse(line);}catch{continue;}
+      if(pending?.process!==process||message.request!==pending.id)continue;
+      if(message.done) {
+        if(pending.background&&!pending.values.some(Boolean))console.warn('MenuCase: local translation empty',pending.target);
+        settle(process);continue;
+      }
+      if(Number.isInteger(message.index)&&message.index>=0&&message.index<pending.values.length&&typeof message.value==='string')
+        pending.values[message.index]=message.value;
+    }
+  });
+  process.stderr.resume();
+  process.stdin.on('error',()=>settle(process,true));
+  const ended=()=>{if(child===process)child=null;settle(process);};
+  process.on('error',ended);
+  process.on('close',ended);
+  return process;
 }
 
-function stop(){child?.kill('SIGKILL');}
-const busy=()=>active;
+// One private, reusable CPU worker; each request retains a deadline and partial results.
+async function translate(texts,target,{background=false}={}) {
+  if(!ready()||pending)return [];
+  clearTimeout(idleTimer);
+  const process=worker();
+  return new Promise(resolve=>{
+    const id=++sequence;
+    const timer=setTimeout(()=>{
+      console.warn('MenuCase: local translation timeout',target,pending?.values.filter(Boolean).length+'/'+texts.length);
+      settle(process,true);
+    },background?150000:40000);
+    pending={id,process,resolve,timer,values:texts.map(()=>''),target,background};
+    process.stdin.write(JSON.stringify({request:id,texts,target})+'\n');
+  });
+}
+function stop(){
+  clearTimeout(idleTimer);
+  if(child){const process=child;child=null;process.kill('SIGKILL');settle(process);}
+}
+const busy=()=>Boolean(pending);
 export {ready,translate,stop,busy};
-

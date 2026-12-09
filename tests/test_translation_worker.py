@@ -21,5 +21,14 @@ class SentenceTranslationTests(unittest.TestCase):
         translator.translate_part = lambda sentence, target: "Fresh juice." if sentence == "Свежий сок." else ""
         self.assertEqual(translator.translate("Свежий сок. Без сахара.", "en"), "")
 
+    def test_explicit_ingredient_list_preserves_each_entry_and_decimal_quantity(self):
+        translator = object.__new__(Translator)
+        terms = {"сыр": "cheese", "молоко 0,5 л": "milk 0.5 l", "орехи": "nuts"}
+        translator.translate_part = lambda text, target: terms.get(text, "")
+        self.assertEqual(translator.translate("Состав: сыр, молоко 0,5 л, орехи", "en"),
+                         "Ingredients: cheese, milk 0.5 l, nuts")
+        del terms["орехи"]
+        self.assertEqual(translator.translate("Состав: сыр, молоко 0,5 л, орехи", "en"), "")
+
 if __name__ == "__main__":
     unittest.main()

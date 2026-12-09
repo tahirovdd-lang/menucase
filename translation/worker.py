@@ -69,9 +69,26 @@ class Translator:
         parts = [part.strip() for part in re.split(r"(?<=[.!?])\s+(?=[А-ЯЁA-Z])|[\r\n]+", text) if part.strip()]
         values = []
         for part in parts:
-            value = self.translate_part(part, target)
-            if not value:
-                return ""
+            # Explicit ingredient lists and compact enumerations must retain each
+            # entry. Do not let neural decoding silently drop a list component.
+            prefix = re.match(r"^(?:состав|ингредиенты)\s*:\s*", part, re.I)
+            content = part[prefix.end():] if prefix else part
+            entries = [entry.strip() for entry in re.split(r"(?<!\d),|,(?!\d)|;|\s+·\s+", content) if entry.strip()]
+            compact = len(entries) >= 3 and all(len(entry.split()) <= 6 for entry in entries)
+            if prefix or compact:
+                translated = [self.translate_part(entry, target) for entry in entries]
+                if not translated or not all(translated):
+                    return ""
+                label = ["Tarkibi: ", "Ingredients: ", "Таркиб: ", "İçindekiler: ", "配料：", "Ingredientes: "][LANGUAGES.index(target)] if prefix else ""
+                value = label + ("、" if target == "zh" else ", ").join(translated)
+            else:
+                value = self.translate_part(part, target)
+                if not value and 2 <= len(entries) and all(len(entry.split()) <= 10 for entry in entries):
+                    translated = [self.translate_part(entry, target) for entry in entries]
+                    if all(translated):
+                        value = ("、" if target == "zh" else ", ").join(translated)
+                if not value:
+                    return ""
             values.append(value)
         return " ".join(values)
 
@@ -133,22 +150,38 @@ class Translator:
         return ""
 
 
-def main():
-    request = json.load(sys.stdin)
+def handle(model, request):
     target, texts = request["target"], request["texts"]
     if target not in LANGUAGES or not isinstance(texts, list) or not 1 <= len(texts) <= 2:
         raise ValueError("Invalid translation request")
     if any(not isinstance(text, str) or not 1 <= len(text) <= 500 for text in texts):
         raise ValueError("Invalid translation text")
-    model = Translator(os.environ["MENUCASE_MODEL_PATH"])
     for index, text in enumerate(texts):
         try:
             value = model.translate(text, target)
         except Exception:
             value = ""
-        print(json.dumps({"index": index, "value": value}, ensure_ascii=False), flush=True)
+        message = {"index": index, "value": value}
+        if "request" in request:
+            message["request"] = request["request"]
+        print(json.dumps(message, ensure_ascii=False), flush=True)
+
+
+def main():
+    model = Translator(os.environ["MENUCASE_MODEL_PATH"])
+    if "--serve" not in sys.argv:
+        handle(model, json.load(sys.stdin))
+        return
+    for line in sys.stdin:
+        request = {}
+        try:
+            request = json.loads(line)
+            handle(model, request)
+        except Exception:
+            pass
+        finally:
+            print(json.dumps({"request": request.get("request"), "done": True}), flush=True)
 
 
 if __name__ == "__main__":
     main()
-

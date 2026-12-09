@@ -271,3 +271,55 @@ test('reviewed fresh-juice description and previously incorrect marker/title are
   assert.equal(saved.photoId,original.photoId);
   assert.equal(saved.price,original.price);
 });
+
+test('all five GUZAR lunch combinations translate in every language without the model, including old partial descriptions',async()=>{
+  const f=fixture(sectionCategories);
+  await f.initialized;f.setReady(false);
+  f.env.LOCAL_TRANSLATE=async()=>{throw new Error('model not ready');};
+  const descriptions=[
+    'Оливье, куриная лапша, котлета по-киевски, пюре, чай/компот, хлеб.',
+    'Винегрет, щи, котлета говяжья, пюре, чай/компот, хлеб.',
+    'Цезарь, чечевичный крем-суп, куриное фрикасе, чай/компот, хлеб.',
+    'Узбечка, куриная лапша, чахохбили, рис, чай/компот, хлеб.',
+    'Витаминный салат, чечевичный крем-суп, жаркое по-домашнему с говядиной, чай/компот, хлеб.'
+  ];
+  const result=await f.post('import-menu',{items:descriptions.map((description,i)=>({name:'Комбо '+(i+1),description,category:'business-lunch',section:'',price:65000}))});
+  assert.equal(result.status,201);
+  const entries=(await (await f.worker.fetch(new Request(origin+'/api/restaurants/'+slug),f.env)).json()).items.filter(x=>x.category==='business-lunch');
+  assert.equal(entries.length,5);
+  for(const entry of entries){
+    for(const code of codes){
+      assert.ok(entry.names[code],entry.name+' name '+code);
+      assert.ok(entry.descriptions[code],entry.name+' description '+code);
+      assert.equal(entry.translationMissing[code],0,entry.name+' '+code);
+      assert.equal(entry.descriptions[code].split(/[,、]/u).length,entry.description.split(',').length);
+    }
+  }
+  const first=entries[0];
+  assert.match(first.descriptions.en,/Chicken Kyiv/i);
+  assert.match(first.descriptions.en,/bread/i);
+  await f.put('item/'+slug+'/'+first.id,{...first,descriptions:{en:'Chicken noodle soup'}});
+  await f.worker.migrateMenuContent(f.env);
+  const saved=await (await f.bucket.get('item/'+slug+'/'+first.id)).json();
+  assert.equal(saved.descriptions.en,first.descriptions.en);
+});
+
+test('Russian portion units, translated expansion, shared cache on new saves, and completeness remain reliable',async()=>{
+  const f=fixture(sectionCategories);await f.initialized;
+  const drink=await (await f.save({name:'Апельсиновый фреш 250 мл',description:'1 шт.',category:'drinks',section:'juices'})).json();
+  assert.equal(drink.item.names.en,'Fresh orange juice 250 ml');
+  assert.equal(drink.item.names.zh,'鲜榨橙汁 250 毫升');
+  assert.equal(drink.item.descriptions.en,'1 pcs');
+  assert.equal(drink.item.descriptions.tg,'1 дона');
+  assert.ok(Object.values(drink.item.translationMissing).every(n=>n===0));
+  const source='Авторский напиток с ореховым ароматом';
+  const values={uz:'Yongʻoq iforli ichimlik',en:'Original drink with a nut aroma',tg:'Нӯшокии махсус бо бӯи чормағз',tr:'Fındık aromalı özel içecek',zh:'坚果香味特色饮品',es:'Bebida de autor con aroma de frutos secos'};
+  f.env.LOCAL_TRANSLATE=async(texts,target)=>texts.map(()=>values[target].repeat(20));
+  const preview=await (await f.post('translate',{name:'Чай',description:source})).json();
+  assert.ok(preview.descriptions.en.length>500);
+  f.env.LOCAL_TRANSLATE=async()=>{throw new Error('new save must reuse existing translation');};
+  const saved=await (await f.save({name:'Чай',description:source})).json();
+  for(const code of codes) assert.equal(saved.item.translationMissing[code],0);
+  assert.equal(saved.translationQueued,false);
+  assert.equal(saved.item.descriptions.en,preview.descriptions.en);
+});

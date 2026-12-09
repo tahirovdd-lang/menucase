@@ -92,7 +92,7 @@ async function photoInfo(file) {
 
 
 const translationCodes=['uz','en','tg','tr','zh','es'];
-const translationVersion='madlad400-3b-q2-menu-glossary-v4';
+const translationVersion='madlad400-3b-q2-menu-glossary-v5';
 // Reviewed dish names are available immediately, even while local inference is unavailable.
 // Exact matches only: do not guess ingredients or replace manually translated names.
 const dishNames=new Map(Object.entries({
@@ -140,22 +140,31 @@ const dishNames=new Map(Object.entries({
   'sarbast':['Sarbast','Sarbast','Сарбаст','Sarbast','萨尔巴斯特','Sarbast'],
   'sarbast original':['Sarbast Original','Sarbast Original','Сарбаст Оригинал','Sarbast Original','萨尔巴斯特原味','Sarbast Original'],
   'chivas regal 12 years':['Chivas Regal 12 yil','Chivas Regal 12 years','Чивас Ригал 12 сол','Chivas Regal 12 yıl','芝华士12年','Chivas Regal 12 años'],
-  'мороженое':['Muzqaymoq','Ice cream','Яхмос','Dondurma','冰淇淋','Helado']
+  'мороженое':['Muzqaymoq','Ice cream','Яхмос','Dondurma','冰淇淋','Helado'],
+  'вино':['Vino','Wine','Шароб','Şarap','葡萄酒','Vino'],
+  'борщ':['Borsh','Borscht','Борш','Borş çorbası','罗宋汤','Borsch'],
+  'маргарита':['Margarita','Margherita','Маргарита','Margherita','玛格丽塔','Margarita'],
+  'пиво':['Pivo','Beer','Пиво','Bira','啤酒','Cerveza']
 }));
 const normalizeName=text=>String(text??'').normalize('NFC').trim().toLowerCase().replace(/ё/g,'е').replace(/[‐‑–—]/g,'-').replace(/\s+/g,' ');
 function knownName(source,target) {
   const normalized=normalizeName(source);
   const index=translationCodes.indexOf(target);
-  const exact=dishNames.get(normalized)?.[index];
+  const exact=dishNames.get(normalized)?.[index]??ingredients.get(normalized)?.[index];
   if(exact) return exact;
-  const match=normalized.match(/^(.+?)\s+(\d+(?:[.,]\d+)?\s*(?:ml|мл|l|л|g|г|kg|кг))$/u);
+  const combo=normalized.match(/^(?:комбо|комбо-набор|бизнес-ланч)\s*(\d+)$/u);
+  if(combo) {
+    const labels=normalized.startsWith('бизнес')?['Biznes-lanch','Business lunch','Бизнес-ланч','İş yemeği','商务午餐','Menú del día']:['Kombo','Combo','Комбо','Kombo','套餐','Combo'];
+    return labels[index]+' '+combo[1];
+  }
+  const match=normalized.match(/^(.+?)\s+(\(?\d+(?:[.,]\d+)?\s*(?:ml|мл|l|л|g|г|kg|кг|cm|см|шт\.?)\)?)$/u);
   if(!match) return '';
-  const base=dishNames.get(match[1])?.[index];
-  return base?base+' '+match[2]:'';
+  const base=dishNames.get(match[1])?.[index]??ingredients.get(match[1])?.[index];
+  return base?base+' '+localizeUnits(match[2],target):'';
 
 }
-function usableName(value,target,source) {
-  return validTranslation(value,100,target,source) &&
+function usableName(value,target,source,allowIdentity=false) {
+  return validTranslation(value,240,target,source,allowIdentity) &&
     !(target==='zh' && /\p{Script=Cyrillic}/u.test(value));
 }
 // Full-match culinary dictionary. No partial translation of unrecognized recipes.
@@ -231,7 +240,23 @@ for(const [aliases,values] of [
   ['апельсин|апельсины|апельсинов',['Apelsin','Orange','Афлесун','Portakal','橙子','Naranja']],
   ['яблоко|яблоки|яблок',['Olma','Apple','Себ','Elma','苹果','Manzana']],
   ['гранат|гранаты|гранатов',['Anor','Pomegranate','Анор','Nar','石榴','Granada']],
-  ['мед|меда',['Asal','Honey','Асал','Bal','蜂蜜','Miel']]
+  ['мед|меда',['Asal','Honey','Асал','Bal','蜂蜜','Miel']],
+  ['куриная лапша|суп с куриной лапшой',['Tovuqli ugra shoʻrva','Chicken noodle soup','Шӯрбои угро бо мурғ','Tavuklu erişte çorbası','鸡肉面汤','Sopa de fideos con pollo']],
+  ['котлета по-киевски',['Kiyevcha kotlet','Chicken Kyiv','Котлети киевӣ','Kiev usulü tavuk','基辅鸡排','Pollo a la Kiev']],
+  ['пюре|картофельное пюре',['Kartoshka pyuresi','Mashed potatoes','Пюреи картошка','Patates püresi','土豆泥','Puré de patatas']],
+  ['чай/компот|чай или компот',['Choy yoki kompot','Tea or compote','Чой ё компот','Çay veya komposto','茶或水果饮','Té o compota']],
+  ['хлеб',['Non','Bread','Нон','Ekmek','面包','Pan']],
+  ['винегрет',['Vinegret salati','Vinaigrette beet salad','Хӯриши винегрет','Vinegret salatası','甜菜根沙拉','Ensalada de remolacha']],
+  ['щи',['Karam shoʻrva','Cabbage soup','Шӯрбои карам','Lahana çorbası','卷心菜汤','Sopa de col']],
+  ['котлета говяжья|говяжья котлета',['Mol goʻshtidan kotlet','Beef patty','Котлети гӯшти гов','Dana köftesi','牛肉饼','Hamburguesa de carne de res']],
+  ['чечевичный крем-суп',['Yasmiqli krem-shoʻrva','Creamy lentil soup','Крем-шӯрбои наск','Kremalı mercimek çorbası','扁豆浓汤','Crema de lentejas']],
+  ['куриное фрикасе',['Tovuq frikasesi','Chicken fricassee','Фрикасе аз мурғ','Tavuk frikase','法式炖鸡','Fricasé de pollo']],
+  ['узбечка',['Oʻzbekcha salat','Uzbechka salad','Хӯриши Узбечка','Uzbeçka salatası','乌兹别克风味沙拉','Ensalada Uzbechka']],
+  ['чахохбили',['Chaxoxbili','Chakhokhbili','Чахохбилӣ','Çahohbili','格鲁吉亚炖鸡','Chakhokhbili']],
+  ['витаминный салат',['Vitaminli salat','Vitamin salad','Хӯриши витаминӣ','Vitamin salatası','维生素沙拉','Ensalada vitamínica']],
+  ['жаркое по-домашнему с говядиной',['Uy usulida mol goʻshtli qovurma','Homestyle beef stew','Бирёнкаи хонагӣ бо гӯшти гов','Ev usulü dana yahni','家常炖牛肉','Guiso casero de ternera']],
+  ['компот',['Kompot','Compote','Компот','Komposto','水果饮','Compota']],
+  ['чай',['Choy','Tea','Чой','Çay','茶','Té']]
 ]) for(const alias of aliases.split('|')) ingredients.set(alias,values);
 // Reviewed full-text translation memory. Exact source matches only; this also
 // works when inference rejects a long description. The original remains intact.
@@ -296,6 +321,18 @@ function knownText(source,target,kind) {
   if(kind==='names') return knownName(source,target);
   const normalized=normalizeName(source);
   if(kind==='marker') return ingredients.get(normalized)?.[index] ?? knownName(source,target);
+  const schedule=String(source).match(/^(.*?)(?:\s+)(По будням с 11:00 до 16:00\.?)$/isu);
+  if(schedule&&schedule[1].trim()) {
+    const prefix=knownText(schedule[1],target,kind);
+    const hours=['Ish kunlari 11:00–16:00.','Weekdays 11:00–16:00.','Рӯзҳои корӣ 11:00–16:00.','Hafta içi 11:00–16:00.','工作日11:00–16:00。','De lunes a viernes, 11:00–16:00.'][index];
+    if(prefix) return prefix+' '+hours;
+  }
+  if(/^\d+(?:[.,]\d+)?\s*(?:мл|кг|см|шт\.?|г|л)$/u.test(normalized)) return localizeUnits(source,target);
+  const portions=String(source).split(/\s+·\s+/u);
+  if(portions.length>1) {
+    const translated=portions.map(part=>knownText(part,target,kind));
+    if(translated.every(Boolean)) return translated.join(' · ');
+  }
   const reviewed=descriptionMemory.get(normalized.replace(/\.$/,''))?.[index];
   if(reviewed) return reviewed;
   let text=normalizeName(String(source).replace(/[,;]?\s*\r?\n\s*/g,'; '));
@@ -311,7 +348,7 @@ function knownText(source,target,kind) {
   if(period) text=text.slice(0,-1).trim();
   const parts=text.split(/\s*(?:[,;]|\s+и\s+)\s*/u);
   if(!parts.length) return '';
-  const translated=parts.map(part=>ingredients.get(part)?.[index]);
+  const translated=parts.map(part=>ingredients.get(part)?.[index]??dishNames.get(part)?.[index]??knownName(part,target));
   if(translated.some(value=>!value)) return '';
   const list=translated.map((value,i)=>index===4||(!i&&!prefix&&!salad)?value:value[0].toLowerCase()+value.slice(1)).join(index===4?'、':', ');
   const saladPrefix=salad ? (salad[1]==='свежий салат из'
@@ -322,18 +359,29 @@ function knownText(source,target,kind) {
 function translatedFieldUsable(value,limit,target,source,kind) {
   const rejected=rejectedMenuValues.get(normalizeName(source)+'|'+kind+'|'+target);
   if(rejected && normalizeName(value)===normalizeName(rejected)) return false;
-  // Single-word Tajik ingredient names may legitimately coincide with Russian.
-  if(!(kind==='names'?usableName(value,target,source):validTranslation(value,limit,target,source))
+  // Tajik shares alphabet and some names with Russian. Accept an identical
+  // Cyrillic source only when the reviewed culinary dictionary confirms it.
+  const allowIdentity=target==='tg'&&normalizeName(value)===normalizeName(source)&&normalizeName(knownText(source,target,kind))===normalizeName(source);
+  if(!(kind==='names'?usableName(value,target,source,allowIdentity):validTranslation(value,limit,target,source,allowIdentity))
     || (target==='zh' && /\p{Script=Cyrillic}/u.test(value))) return false;
+  if(target==='tg' && /(?:^|[^\p{L}])(?:приготовлен(?:ный|ная|ное|о)?|свеж(?:ий|ая|ие|их)|котлета говяжья|куриная лапша|жаркое по-домашнему|по будням)(?![\p{L}])/iu.test(value)) return false;
   if(target==='tg' && normalizeName(value)===normalizeName(source)) {
     const known=knownText(source,target,kind);
     if(known && normalizeName(known)!==normalizeName(source)) return false;
   }
+  if(kind==='descriptions') {
+    const known=knownText(source,target,kind);
+    const parts=known.split(/[,、;]\s*/u).filter(Boolean);
+    if(parts.length>=2 && normalizeName(value).replace(/[.!?。]$/u,'')!==normalizeName(known).replace(/[.!?。]$/u,'') &&
+      parts.some(part=>normalizeName(part).replace(/[.!?。]$/u,'')===normalizeName(value).replace(/[.!?。]$/u,''))) return false;
+    if(parts.length>=3 && String(source).split(/[,;]\s*/u).length>=3 &&
+      value.split(/[,、;]\s*/u).length<parts.length-1 && value.length<known.length*.7) return false;
+  }
   return true;
 }
 function menuFields(item) {
-  const fields={names:{source:item.name,limit:100,kind:'names'},
-    descriptions:{source:item.description||'',limit:500,kind:'descriptions'}};
+  const fields={names:{source:item.name,limit:240,kind:'names'},
+    descriptions:{source:item.description||'',limit:1500,kind:'descriptions'}};
   const existing={names:item.names,descriptions:item.descriptions};
   for(const [index,marker] of (item.markers??[]).entries()) {
     fields['marker'+index]={source:marker.name,limit:120,kind:'marker'};
@@ -357,13 +405,21 @@ function withKnownContent(item) {
   }
   return mergeFields(item,translated);
 }
-function validTranslation(value,limit,target,source) {
+function localizeUnits(text,target) {
+  const units={мл:'ml',л:'l',г:'g',кг:'kg',см:'cm',шт:'pcs'};
+  const labels=target==='zh'?{мл:'毫升',л:'升',г:'克',кг:'千克',см:'厘米',шт:'份'}:target==='tg'?{мл:'мл',л:'л',г:'г',кг:'кг',см:'см',шт:'дона'}:target==='uz'?{...units,шт:'dona'}:target==='tr'?{...units,шт:'adet'}:target==='es'?{...units,шт:'ud.'}:units;
+  return String(text).replace(/(\d\s*)(мл|кг|см|шт\.?|г|л)(?![\p{L}])/giu,(_,number,unit)=>number+(labels[unit.toLowerCase().replace(/\.$/,'')]??unit));
+}
+function validTranslation(value,limit,target,source,allowIdentity=false) {
   if(typeof value!=='string' || !value.trim() || value.length>limit ||
     /<\|[^>]*\|>|<\/?think>|MYMEMORY WARNING|QUOTA EXCEEDED/i.test(value)) return false;
-  if(target==='zh' && /\p{L}/u.test(source) && !/\p{Script=Han}/u.test(value)) return false;
+  const withoutUnits=text=>String(text).replace(/\d+([.,]\d+)?\s*(?:ml|kg|cm|pcs|ud\.?|dona|adet|мл|кг|см|шт\.?|г|л|g|l|毫升|千克|厘米|克|升|份|дона)(?![\p{L}])/giu,'');
+  const sourceWords=/\p{L}/u.test(withoutUnits(source)), valueWords=/\p{L}/u.test(withoutUnits(value));
+  if(sourceWords&&!valueWords) return false;
+  if(target==='zh' && sourceWords && !/\p{Script=Han}/u.test(value)) return false;
   if(target!=='tg' && target!=='zh' && /\p{Script=Cyrillic}/u.test(value)) return false;
-  if(target==='tg' && /\p{L}/u.test(source) && !/\p{Script=Cyrillic}/u.test(value)) return false;
-  if(normalizeName(value)===normalizeName(source) && /\p{Script=Cyrillic}/u.test(source) && !(target==='tg' && !/\s/u.test(source.trim()))) return false;
+  if(target==='tg' && sourceWords && /\p{Script=Cyrillic}/u.test(source) && !/\p{Script=Cyrillic}/u.test(value)) return false;
+  if(normalizeName(value)===normalizeName(source) && sourceWords && /\p{Script=Cyrillic}/u.test(source) && !allowIdentity) return false;
   // Never silently change numbers (portions, weights or counts).
   const numbers=text=>(text.match(/\d+(?:[.,]\d+)?/g) ?? []).map(n=>n.replace(',','.')).sort().join('|');
   return numbers(value)===numbers(source);
@@ -390,7 +446,7 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
       const values=await env.LOCAL_TRANSLATE(batch.map(job=>job.source),target,options);
       if(!Array.isArray(values)) continue;
       for(const [index,job] of batch.entries()) {
-        const value=typeof values[index]==='string'?values[index].trim():'';
+        const value=typeof values[index]==='string'?localizeUnits(values[index].trim(),target):'';
         if(!translatedFieldUsable(value,job.limit,target,job.source,job.kind)) {
           if(options.background && value) console.warn('MenuCase: translation rejected',target,job.kind);
           continue;
@@ -401,6 +457,25 @@ async function translateMenuFields(env,fields,existing={},targets=translationCod
     } catch {}
   }
   return result;
+}
+
+function translationStatus(item) {
+  const {fields,existing}=menuFields(item);
+  return Object.fromEntries(translationCodes.map(target=>[target,Object.values(fields).filter((field)=>field.source).length-Object.entries(fields).filter(([key,{source,limit,kind}])=>source&&translatedFieldUsable(existing[key]?.[target],limit,target,source,kind)).length]));
+}
+function menuItemView(source) {
+  const item=withKnownContent(source);
+  const {fields,existing}=menuFields(item);
+  const clean={};
+  for(const [key,{source,limit,kind}] of Object.entries(fields)) {
+    clean[key]=Object.fromEntries(translationCodes.filter(code=>source&&translatedFieldUsable(existing[key]?.[code],limit,code,source,kind)).map(code=>[code,existing[key][code]]));
+  }
+  return {...item,names:clean.names,descriptions:clean.descriptions,markers:(item.markers??[]).map((marker,i)=>({...marker,names:clean['marker'+i]})),translationMissing:translationStatus(item)};
+}
+async function primeMenuTranslations(env,item) {
+  const {fields,existing}=menuFields(item);
+  const translated=await translateMenuFields({...env,LOCAL_TRANSLATE:undefined},fields,existing);
+  return mergeFields(item,translated);
 }
 
 function missingMenuTranslations(item) {
@@ -436,7 +511,7 @@ async function repairMenuItem(env,slug,id,targets=translationCodes,options={}) {
 }
 
 // A durable queue: saving the dish does not wait for CPU inference.
-const translationJobVersion=5;
+const translationJobVersion=6;
 const translationJobFingerprint=item=>hash(JSON.stringify([translationJobVersion,item.name,item.description??'',(item.markers??[]).map(marker=>marker.name)]));
 async function queueMenuTranslation(bucket,slug,item,{priority=0}={}) {
   if(!missingMenuTranslations(item)) return false;
@@ -478,7 +553,7 @@ async function reconcileMenuTranslations(env,{repairKnown=false}={}) {
 }
 async function migrateMenuContent(env) {
   const bucket=env.BUCKET;
-  const marker='translation-migration/menu-content-v6';
+  const marker='translation-migration/menu-content-v7';
   if(await bucket.get(marker)) return;
   await reconcileMenuTranslations(env,{repairKnown:true});
   await write(bucket,marker,{done:true});
@@ -519,11 +594,11 @@ async function processTranslationJob(env) {
     let next=0;
     if(batch>=result.batchCount) {
       batch=0;attempt++;
-      next=Date.now()+300000;
+      next=Date.now()+15000*Math.min(attempt,4);
     }
     // Keep incomplete jobs durable, rather than losing them after three attempts.
     // Long backoff prevents a repeatedly rejected translation from blocking new dishes.
-    if(attempt>=3) {attempt=0;next=Date.now()+1800000;}
+    if(attempt>=6) {attempt=0;next=Date.now()+300000;}
     const priority=next?0:(job.priority??0);
     await bucket.put(key,JSON.stringify({...job,target:nextTarget,batch,attempt,next,priority}),{onlyIf:{etagMatches:stored.etag}});
     return true;
@@ -961,7 +1036,7 @@ async function api(request, url, env, sections) {
       const object = await bucket.get('photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Фото не найдено.',404);
     }
-    const items = (await menuItems(bucket,prefix)).filter(item=>categoryEnabled(restaurant,item.category)).map(withKnownContent);
+    const items = (await menuItems(bucket,prefix)).filter(item=>categoryEnabled(restaurant,item.category)).map(menuItemView);
     const categoryPhotos={};
     for (const category of menuCategories) {
       if (categoryEnabled(restaurant,category)&&await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
@@ -1147,7 +1222,7 @@ async function api(request, url, env, sections) {
       }
       const digest=await hash('menu-import:'+slug+':'+ident);
       const id=[digest.slice(0,8),digest.slice(8,12),'4'+digest.slice(13,16),'a'+digest.slice(17,20),digest.slice(20,32)].join('-');
-      const item=withKnownContent({...entry,id,names:{},descriptions:{},markers:[],photoId:'',photo:'',created:Date.now()+index});
+      const item=await primeMenuTranslations(env,withKnownContent({...entry,id,names:{},descriptions:{},markers:[],photoId:'',photo:'',created:Date.now()+index}));
       const saved=await bucket.put(prefix+id,JSON.stringify(item),{onlyIf:{etagDoesNotMatch:'*'}});
       if(!saved) {skipped.push(entry.name);continue;}
       created.push(item);
@@ -1201,7 +1276,7 @@ async function api(request, url, env, sections) {
       const logo=await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
       return json({restaurant:{logo:menuLogo(slug,logo)}});
     }
-    return json({items:await menuItems(bucket,prefix),categoryVisibility:categoryVisibility(venue),businessLunchHours:lunchHours(venue)});
+    return json({items:(await menuItems(bucket,prefix)).map(menuItemView),categoryVisibility:categoryVisibility(venue),businessLunchHours:lunchHours(venue)});
   }
   const existingId=idValid(action ?? '');
   if (method==='POST' && action==='translate') {
@@ -1211,14 +1286,14 @@ async function api(request, url, env, sections) {
     if (typeof body.text==='string') {
       const source=body.text.trim();
       if (!source || source.length>500) return error('Введите текст до 500 символов.');
-      const {descriptions}=await translateMenuFields(env,{descriptions:{source,limit:500}},{},targets);
+      const {descriptions}=await translateMenuFields(env,{descriptions:{source,limit:1500}},{},targets);
       return json({descriptions,failed:targets.filter(code=>!descriptions[code])});
     }
     const name=typeof body.name==='string' ? body.name.trim() : '';
     const description=typeof body.description==='string' ? body.description.trim() : '';
     if(!name || name.length>100 || description.length>500) return error('Проверьте название и описание.');
     const translated=await translateMenuFields(env,{
-      names:{source:name,limit:100}, descriptions:{source:description,limit:500}
+      names:{source:name,limit:240}, descriptions:{source:description,limit:1500}
     },{},targets);
     return json({...translated,preparing:env.TRANSLATOR_READY?.()===false,busy:env.TRANSLATOR_BUSY?.()===true});
   }
@@ -1253,13 +1328,13 @@ async function api(request, url, env, sections) {
     try {parsedNames=JSON.parse(String(form.get('names') ?? '{}'));} catch {return error('Проверьте переводы названий.');}
     if (!parsedNames || typeof parsedNames!=='object' || Array.isArray(parsedNames)) return error('Проверьте переводы названий.');
     for (const [code,value] of Object.entries(parsedNames)) {
-      if (!/^[a-z]{2}$/.test(code) || typeof value!=='string' || value.length>100) return error('Проверьте переводы названий.');
+      if (!translationCodes.includes(code) || typeof value!=='string' || value.length>240) return error('Проверьте переводы названий.');
       names[code]=value.trim();
     }
     const descriptions={};
     for (const code of Object.keys(JSON.parse(String(form.get('descriptions') ?? '{}')))) {
       const value=JSON.parse(String(form.get('descriptions') ?? '{}'))[code];
-      if (typeof value!=='string' || value.length>500 || !/^[a-z]{2}$/.test(code)) return error('Проверьте переводы описаний.');
+      if (typeof value!=='string' || value.length>1500 || !translationCodes.includes(code)) return error('Проверьте переводы описаний.');
       descriptions[code]=value.trim();
     }
     const category = form.get('category');
@@ -1296,7 +1371,8 @@ async function api(request, url, env, sections) {
       nutrition[nutrient]=amount;
     }
     const file = form.get('photo');
-    let photoId = previous?.photoId ?? '';
+    const removePhoto=form.get('remove-photo')==='1';
+    let photoId = removePhoto?'':(previous?.photoId ?? '');
     if (file instanceof File && file.size) {
       if (file.size > 4194304) return error('Фото должно весить до 4 МБ.',413);
       const type = await photoInfo(file);
@@ -1327,7 +1403,7 @@ async function api(request, url, env, sections) {
       marker.names=saved;
     }
     if(!description) for(const code of translationCodes) delete descriptions[code];
-    const item = withKnownContent({id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (previous?.photo ?? '')});
+    const item = await primeMenuTranslations(env,withKnownContent({id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (removePhoto?'':(previous?.photo ?? ''))}));
     if (Object.keys(nutrition).length) item.nutrition=nutrition;
     if (section) item.section=section;
     try {
@@ -1340,7 +1416,7 @@ async function api(request, url, env, sections) {
     let translationQueued=false;
     try {translationQueued=await queueMenuTranslation(bucket,slug,item,{priority:1});}
     catch(issue) {console.warn('MenuCase: translation enqueue failed',issue.code||issue.name);}
-    return json({item,translationQueued,translationPending:missingMenuTranslations(item)>0},201);
+    return json({item:menuItemView(item),translationQueued,translationPending:missingMenuTranslations(item)>0},201);
   }
   if (method === 'DELETE' && existingId) {
     const key=prefix+action;
