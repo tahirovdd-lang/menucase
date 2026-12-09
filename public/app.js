@@ -114,6 +114,7 @@ function categoryUrl(group,section) {
 
 function draw() {
   const filters=$('#filters');
+  const scrollLeft=filters.scrollLeft;
   const available=Object.keys(categories).filter(key=>restaurant?.categoryVisibility?.[key]!==false&&(!['other','business-lunch','combo'].includes(key)||items.some(item=>item.category===key)));
   if(!available.includes(category)) {
     category=available[0]??null;selectedSection=null;index=0;
@@ -144,6 +145,14 @@ function draw() {
     }
     return filter;
   }));
+  // Repainting the row must not jump back to its first category on mobile.
+  filters.scrollLeft=scrollLeft;
+  const activeFilter=filters.querySelector('[aria-pressed=true]');
+  if(activeFilter&&filters.scrollWidth>filters.clientWidth) {
+    const rowBounds=filters.getBoundingClientRect(),activeBounds=activeFilter.getBoundingClientRect();
+    if(activeBounds.left<rowBounds.left+6) filters.scrollLeft+=activeBounds.left-rowBounds.left-6;
+    else if(activeBounds.right>rowBounds.right-6) filters.scrollLeft+=activeBounds.right-rowBounds.right+6;
+  }
   const subcategories=$('#subcategories');
   const sections=sectionsFor(category).filter(section=>items.some(item=>item.category===category && item.section===section));
   subcategories.hidden=!sections.length;
