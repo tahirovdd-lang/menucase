@@ -11,7 +11,7 @@ for(const code of supported) {
     for(const section of sections)if(!sectionTranslations[code]?.[section]?.trim())throw new Error('Missing subcategory translation: '+code+'/'+section);
   }
 }
-const types = {'index.html':'text/html','style.css':'text/css','app.js':'text/javascript','languages.js':'text/javascript','flags.js':'text/javascript','qr-encoder.js':'text/javascript'};
+const types = {'privacy.html':'text/html','terms.html':'text/html','index.html':'text/html','style.css':'text/css','app.js':'text/javascript','languages.js':'text/javascript','flags.js':'text/javascript','qr-encoder.js':'text/javascript'};
 const assets = {};
 for (const [file,type] of Object.entries(types)) {
   assets['/'+file] = {type:type+'; charset=utf-8',body:await readFile(new URL('./public/'+file,import.meta.url),'utf8')};
