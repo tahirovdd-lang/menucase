@@ -1547,7 +1547,8 @@ export function app(assets,sectionIds) {
       if (url.pathname.startsWith('/api/')) return await api(request,url,env,sections);
       if (request.method === 'GET' && ['/auth/google','/auth/google/callback'].includes(url.pathname)) return await google(request,url,env);
       const menuPage = /^\/r\/[a-z0-9-]+(?:\/dish\/[a-f0-9-]+)?\/?$/;
-      const key = ['/', '/admin', '/admin/'].includes(url.pathname) || menuPage.test(url.pathname) ? '/index.html' : url.pathname;
+      const legalPage = /^\/(privacy|terms)\/?$/.exec(url.pathname);
+      const key = legalPage ? '/'+legalPage[1]+'.html' : ['/', '/admin', '/admin/'].includes(url.pathname) || menuPage.test(url.pathname) ? '/index.html' : url.pathname;
       if (!Object.hasOwn(assets,key)) return new Response('Страница не найдена.',{status:404});
       const asset = assets[key];
       const body = asset.base64 ? Uint8Array.from(atob(asset.base64), char => char.charCodeAt(0)) : asset.body;
