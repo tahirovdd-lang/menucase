@@ -2,7 +2,7 @@ import {createServer} from 'node:http';
 import {Readable} from 'node:stream';
 import {createLocalBucket} from './local-bucket.mjs';
 import {fileURLToPath} from 'node:url';
-import './build.mjs';
+import {buildRevision} from './build.mjs';
 import {ready as translatorReady,translate as localTranslate,stop as stopTranslator,busy as translatorBusy} from './local-translation.mjs';
 
 const {default:worker} = await import('./dist/server/index.js');
@@ -95,5 +95,5 @@ createServer(async (incoming,outgoing)=>{
   } catch {
     outgoing.writeHead(500).end();
   }
-}).listen(port,process.env.HOST ?? '127.0.0.1',()=>console.log('MenuCase web · port '+port));
+}).listen(port,process.env.HOST ?? '127.0.0.1',()=>console.log('MenuCase web · port '+port+' · build '+buildRevision));
 

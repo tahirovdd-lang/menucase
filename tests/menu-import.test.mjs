@@ -47,3 +47,13 @@ test('business lunches and combos import into distinct top-level categories',()=
  const rows=parse('Категория\tНазвание\tЦена\tОписание\nБизнес-ланч\tКомбо 1\t65000\tОливье, куриная лапша\nКомбо\tСемейный набор\t120000\tПицца и напитки');
  assert.deepEqual(rows.map(x=>[x.category,x.section,x.price]),[['business-lunch','',65000],['combo','',120000]]);
 });
+
+test('import recognizes business lunch labels with nonbreaking hyphens and other dashes',()=>{
+ for(const label of ['Бизнес-ланч','Бизнес‑ланч','Бизнес – ланч','Бизнес ланч','Бизнесланч','Бизнес-ланчи','business lunch','business-lunch','\u200bБизнес-ланч']){
+   const [row]=parse('Категория\tНазвание\tЦена\tОписание\n'+label+'\tКомбо 1\t65000\tОливье, куриная лапша');
+   assert.equal(row.category,'business-lunch');assert.equal(row.price,65000);
+ }
+ assert.throws(()=>parse('Категория\tНазвание\tЦена\nНеизвестная\tКомбо 1\t65000'),/неизвестная категория/);
+ assert.throws(()=>parse('Категория\tНазвание\tЦена\nБизнес-ланч\tКомбо 1\tнет'),/неверная цена/);
+ assert.throws(()=>parse('Категория\tНазвание\tЦена\nБизнес-ланч\t\t65000'),/отсутствует название/);
+});

@@ -14,6 +14,7 @@ for (const file of ['dark-slate.webp']) {
   };
 }
 const digest = createHash('sha256').update(JSON.stringify(assets)).digest('hex').slice(0,12);
+export const buildRevision=digest;
 const revision = '?v='+digest;
 assets['/index.html'].body = assets['/index.html'].body.replace(/"(\/(?:app\.js|style\.css))"/g, (_,path) => '"'+path+revision+'"');
 assets['/app.js'].body = assets['/app.js'].body.replace(/from '(\.\/[^']+\.js)'/g, (_,path) => "from '"+path+revision+"'");

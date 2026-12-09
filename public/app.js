@@ -903,14 +903,19 @@ function parseMenuImport(raw) {
   }
   if(quoted)throw new Error('Незакрытые кавычки в таблице.');
   row.push(cell);if(row.some(v=>v.trim()))table.push(row);
-  const norm=v=>String(v??'').normalize('NFC').replace(/ё/gi,'е').trim().toLowerCase().replace(/\s+/g,' ');
+  const norm=v=>String(v??'').normalize('NFKC').replace(/[\u200b-\u200d\u2060\uFEFF]/g,'').replace(/[\u2010-\u2015\u2212]/g,'-').replace(/ё/gi,'е').trim().toLowerCase().replace(/\s+/g,' ').replace(/\s*-\s*/g,'-');
   const header=table.shift()?.map(norm)||[];
   const col=(...names)=>header.findIndex(v=>names.includes(v));
   const catCol=col('категория','подкатегория','category'),nameCol=col('название','название блюда','name'),priceCol=col('цена','цена, сум','цена, сумм','price');
   const descCol=col('описание','description'),qtyCol=col('количество','кол-во'),unitCol=col('единицы измерения','единица измерения');
   if([catCol,nameCol,priceCol].some(i=>i<0))throw new Error('Не найдены заголовки «Категория», «Название», «Цена».');
   const mapping=new Map();
-  for(const [name,key] of [['Бизнес-ланч','business-lunch'],['Бизнес ланч','business-lunch'],['business-lunch','business-lunch'],['Комбо','combo'],['combo','combo']])mapping.set(norm(name),[key,'']);
+  for(const [key,labels] of Object.entries({
+    'business-lunch':['Бизнес-ланч','Бизнес ланч','Бизнесланч','Бизнес-ланчи','Бизнес ланчи','business-lunch','business lunch','business lunches'],
+    combo:['Комбо','Комбо-набор','Комбо-наборы','Комбо набор','Комбо наборы','combo','combos']
+  })) {
+    for(const label of labels)mapping.set(norm(label),[key,'']);
+  }
   for(const [category,sections] of Object.entries(sectionCategories)){
     for(const section of sections){mapping.set(norm(sectionTranslations.ru[section]),[category,section]);mapping.set(norm(section),[category,section]);}
   }
@@ -921,7 +926,9 @@ function parseMenuImport(raw) {
     const label=norm(r[catCol]),mapped=mapping.get(label);
     let name=String(r[nameCol]??'').trim(),description=String(r[descCol]??'').trim();
     const price=orderAmount(r[priceCol]);
-    if(!mapped||!name||price===null)throw new Error('Строка '+(i+2)+': неизвестная категория, пустое название или неверная цена ('+(r[catCol]??'')+').');
+    if(!mapped)throw new Error('Строка '+(i+2)+': неизвестная категория «'+(r[catCol]??'')+'». Проверьте название категории.');
+    if(!name)throw new Error('Строка '+(i+2)+': отсутствует название позиции.');
+    if(price===null)throw new Error('Строка '+(i+2)+': неверная цена «'+(r[priceCol]??'')+'». Укажите целую сумму в сумах.');
     if(label==='пицца (30 см)'&&!/30\s*см/i.test(name))name+=' (30 см)';
     // Preserve explicitly specified portion sizes where not already present in the title.
     const qty=String(r[qtyCol]??'').trim(),unit=norm(r[unitCol]);
