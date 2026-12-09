@@ -42,3 +42,8 @@ test('import requires venue access; validates all rows before write; does not du
  const entries=await Promise.all(stored.map(async obj=>(await bucket.get(obj.key)).json()));
  assert.equal(entries.find(item=>item.name==='Борщ').price,'55000 сум');
 });
+
+test('business lunches and combos import into distinct top-level categories',()=>{
+ const rows=parse('Категория\tНазвание\tЦена\tОписание\nБизнес-ланч\tКомбо 1\t65000\tОливье, куриная лапша\nКомбо\tСемейный набор\t120000\tПицца и напитки');
+ assert.deepEqual(rows.map(x=>[x.category,x.section,x.price]),[['business-lunch','',65000],['combo','',120000]]);
+});

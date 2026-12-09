@@ -17,12 +17,16 @@ export const languages = {
 };
 
 const otherLabels={ru:'Другое',uz:'Boshqa',en:'Other',es:'Otros',tr:'Diğer',tg:'Дигар',zh:'其他'};
-for(const [code,language] of Object.entries(languages)) language.strings.other=otherLabels[code];
+const lunchLabels={ru:'Бизнес-ланч',uz:'Biznes-lanch',en:'Business lunch',es:'Menú del día',tr:'İş yemeği',tg:'Бизнес-ланч',zh:'商务午餐'};
+const comboLabels={ru:'Комбо',uz:'Kombo',en:'Combos',es:'Combos',tr:'Kombo menüler',tg:'Комбо',zh:'组合套餐'};
+for(const [code,language] of Object.entries(languages)) Object.assign(language.strings,{other:otherLabels[code],'business-lunch':lunchLabels[code],combo:comboLabels[code]});
 
 export const sectionCategories={
   food:'hot grill soups salads cold-starters hot-starters pizza sides toppings dairy desserts bread steaks pasta fast-food pastry banquet kids'.split(' '),
   drinks:'tea coffee water soft-drinks lemonades juices smoothies milkshakes mocktails other-drinks'.split(' '),
   alcohol:'beer wine sparkling-wine vodka cognac-brandy whiskey rum gin tequila liqueurs vermouth cocktails other-alcohol'.split(' '),
+  'business-lunch':[],
+  combo:[],
   other:['hookah']
 };
 const newSectionKeys=['bread','steaks','pasta','fast-food','pastry','banquet','kids','hookah'];

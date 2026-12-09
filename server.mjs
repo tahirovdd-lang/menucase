@@ -13,7 +13,7 @@ const random = () => crypto.randomUUID().replaceAll('-', '') + crypto.randomUUID
 const hash = async value => [...new Uint8Array(await crypto.subtle.digest('SHA-256', encoder.encode(value)))].map(n => n.toString(16).padStart(2,'0')).join('');
 const sessionKey = async token => 'session/' + await hash(token);
 const idValid = value => /^[a-f0-9-]{36}$/.test(value);
-const menuCategories=['food','drinks','alcohol','other'];
+const menuCategories=['food','drinks','alcohol','business-lunch','combo','other'];
 const categoryEnabled=(venue,key)=>venue?.categoryVisibility?.[key]!==false;
 const categoryVisibility=venue=>Object.fromEntries(menuCategories.map(key=>[key,categoryEnabled(venue,key)]));
 
@@ -948,7 +948,7 @@ async function api(request, url, env, sections) {
       const object = await bucket.get('logo/'+slug);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Логотип не найден.',404);
     }
-    if (action === 'category-photo' && ['food','drinks','alcohol','other'].includes(id ?? '')) {
+    if (action === 'category-photo' && menuCategories.includes(id ?? '')) {
       if(!categoryEnabled(restaurant,id)) return error('Фото категории не найдено.',404);
       const object=await bucket.get('category-photo/'+slug+'/'+id);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache'}}) : error('Фото категории не найдено.',404);
@@ -959,7 +959,7 @@ async function api(request, url, env, sections) {
     }
     const items = (await menuItems(bucket,prefix)).filter(item=>categoryEnabled(restaurant,item.category)).map(withKnownContent);
     const categoryPhotos={};
-    for (const category of ['food','drinks','alcohol','other']) {
+    for (const category of menuCategories) {
       if (categoryEnabled(restaurant,category)&&await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
     }
     const logo = await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
@@ -1159,7 +1159,7 @@ async function api(request, url, env, sections) {
     await bucket.delete('logo/'+slug);
     return json({ok:true});
   }
-  if (action==='category-photo' && ['food','drinks','alcohol','other'].includes(id ?? '')) {
+  if (action==='category-photo' && menuCategories.includes(id ?? '')) {
     const imageKey='category-photo/'+slug+'/'+id;
     if (method==='GET') {
       const object=await bucket.get(imageKey);
@@ -1242,7 +1242,7 @@ async function api(request, url, env, sections) {
       descriptions[code]=value.trim();
     }
     const category = form.get('category');
-    if (!['food','drinks','alcohol','other'].includes(category)) return error('Выберите категорию.');
+    if (!menuCategories.includes(category)) return error('Выберите категорию.');
     const section = form.get('section') ?? '';
     if (section && !sections[category].has(section)) return error('Выберите подкатегорию выбранной категории.');
     const price = String(form.get('price') ?? '').trim();
@@ -1252,7 +1252,7 @@ async function api(request, url, env, sections) {
       !Number.isFinite(marker.x) || marker.x < 0 || marker.x > 100 ||
       !Number.isFinite(marker.y) || marker.y < 0 || marker.y > 100
     )) return error('Проверьте названия и расположение ингредиентов.');
-    if (!name || name.length > 100 || description.length > 500 || !['food','drinks','alcohol','other'].includes(category) || !price || price.length > 32) return error('Проверьте поля меню.');
+    if (!name || name.length > 100 || description.length > 500 || !menuCategories.includes(category) || !price || price.length > 32) return error('Проверьте поля меню.');
     const itemId = action === 'new' ? crypto.randomUUID() : action;
     const key=prefix+itemId;
     const stored=action==='new' ? null : await bucket.get(key);
@@ -1334,7 +1334,7 @@ async function api(request, url, env, sections) {
 
 export function app(assets,sectionIds) {
   const groups=Array.isArray(sectionIds)?{food:sectionIds,drinks:[],alcohol:[]}:sectionIds;
-  const sections=Object.fromEntries(['food','drinks','alcohol','other'].map(group=>[group,new Set(groups?.[group]??[])]));
+  const sections=Object.fromEntries(menuCategories.map(group=>[group,new Set(groups?.[group]??[])]));
   return {migrateMenuContent:env=>migrateMenuContent(env),reconcileMenuTranslations:env=>reconcileMenuTranslations(env),processTranslationJob:env=>processTranslationJob(env),async fetch(request,env) {
     const url = new URL(request.url);
     try {

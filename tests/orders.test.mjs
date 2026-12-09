@@ -110,7 +110,7 @@ test('category switches hide guest menu and ordering without deleting restaurant
   await bucket.put('item/one/'+alcoholId,JSON.stringify(item));
   await bucket.put('category-photo/one/alcohol','cover',{httpMetadata:{contentType:'image/webp'}});
   let data=await (await req(publicMenu)).json();
-  assert.deepEqual(data.restaurant.categoryVisibility,{food:true,drinks:true,alcohol:true,other:true});
+  assert.deepEqual(data.restaurant.categoryVisibility,{food:true,drinks:true,alcohol:true,'business-lunch':true,combo:true,other:true});
   assert.equal(data.items.length,2);
   assert.equal((await toggle('alcohol',false,'two')).status,403);
   assert.equal((await toggle('alcohol',false,null)).status,401);
@@ -134,9 +134,27 @@ test('category switches hide guest menu and ordering without deleting restaurant
   data=await (await req(publicMenu)).json();
   assert.equal(data.items.length,2);assert.ok(data.categoryPhotos.alcohol);
   assert.equal((await req('/api/orders/one',{body:o})).status,201);
-  for(const category of ['food','drinks','alcohol','other'])assert.equal((await toggle(category,false)).status,200);
+  for(const category of ['food','drinks','alcohol','business-lunch','combo','other'])assert.equal((await toggle(category,false)).status,200);
   data=await (await req(publicMenu)).json();
   assert.deepEqual(data.items,[]);assert.deepEqual(data.categoryPhotos,{});
   managed=await (await req(endpoint,{who:'one'})).json();
   assert.equal(managed.items.length,2);
+});
+
+test('business lunch and combo categories can be switched independently and ordered when active',async t=>{
+ const {bucket,req,order,enable}=await setup(t);await enable();
+ const items=[{id:'00000000-0000-4000-8000-000000000003',name:'Бизнес-ланч 1',category:'business-lunch',price:'65000 сум',created:3},{id:'00000000-0000-4000-8000-000000000004',name:'Комбо 1',category:'combo',price:'65000 сум',created:4}];
+ for(const item of items)await bucket.put('item/one/'+item.id,JSON.stringify(item));
+ const toggle=(category,enabled)=>req('/api/manage/one/category-visibility',{who:'one',body:{category,enabled}});
+ const menu=async()=>await (await req('/api/restaurants/one')).json();
+ for(const item of items){
+   assert.equal((await toggle(item.category,false)).status,200);
+   assert.equal((await menu()).items.some(x=>x.id===item.id),false);
+   const other=items.find(x=>x.id!==item.id);
+   assert.equal((await menu()).items.some(x=>x.id===other.id),true);
+   const o=order();o.lines=[{id:item.id,quantity:1,price:65000}];o.total=80000;
+   assert.equal((await req('/api/orders/one',{body:o})).status,409);
+   assert.equal((await toggle(item.category,true)).status,200);
+   assert.equal((await req('/api/orders/one',{body:o})).status,201);
+ }
 });

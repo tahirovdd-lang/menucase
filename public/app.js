@@ -10,7 +10,7 @@ const slug = route === 'r' ? segment : '';
 const dishId = slug ? restaurantDish : '';
 const adminPage=route==='admin';
 const menuUrl = slug ? '/r/'+slug : '/';
-const categories = {food:true,drinks:true,alcohol:true,other:true};
+const categories = {food:true,drinks:true,alcohol:true,'business-lunch':true,combo:true,other:true};
 const sectionsFor=group=>sectionCategories[group]??[];
 const selector = $('#language');
 const languageKey = 'na-stole-language';
@@ -114,7 +114,7 @@ function categoryUrl(group,section) {
 
 function draw() {
   const filters=$('#filters');
-  const available=Object.keys(categories).filter(key=>restaurant?.categoryVisibility?.[key]!==false&&(key!=='other'||items.some(item=>item.category==='other')));
+  const available=Object.keys(categories).filter(key=>restaurant?.categoryVisibility?.[key]!==false&&(!['other','business-lunch','combo'].includes(key)||items.some(item=>item.category===key)));
   if(!available.includes(category)) {
     category=available[0]??null;selectedSection=null;index=0;
     if(category&&slug) history.replaceState(null,'',categoryUrl(category));
@@ -901,6 +901,7 @@ function parseMenuImport(raw) {
   const descCol=col('описание','description'),qtyCol=col('количество','кол-во'),unitCol=col('единицы измерения','единица измерения');
   if([catCol,nameCol,priceCol].some(i=>i<0))throw new Error('Не найдены заголовки «Категория», «Название», «Цена».');
   const mapping=new Map();
+  for(const [name,key] of [['Бизнес-ланч','business-lunch'],['Бизнес ланч','business-lunch'],['business-lunch','business-lunch'],['Комбо','combo'],['combo','combo']])mapping.set(norm(name),[key,'']);
   for(const [category,sections] of Object.entries(sectionCategories)){
     for(const section of sections){mapping.set(norm(sectionTranslations.ru[section]),[category,section]);mapping.set(norm(section),[category,section]);}
   }
