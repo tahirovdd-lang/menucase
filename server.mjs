@@ -719,11 +719,18 @@ async function menuItems(bucket,prefix) {
   return (await all(bucket,prefix)).sort((a,b)=>a.created-b.created);
 }
 
+const backgroundColors=["#800020", "#808080", "#F2C94C", "#A8D94F", "#77784B", "#C4C3A1", "#B9DFF2", "#A02070", "#7041A8", "#65AFE8", "#808000", "#343A40"];
+const backgroundColorType="application/x-menucase-color";
 function menuBackground(slug,uploaded) {
-  return uploaded ? '/api/restaurants/'+slug+'/background?v='+encodeURIComponent(uploaded.etag ?? '') : '';
+  return uploaded?.color || (uploaded && !Object.hasOwn(uploaded,'color') ? '/api/restaurants/'+slug+'/background?v='+encodeURIComponent(uploaded.etag ?? '') : '');
 }
 async function backgroundAsset(bucket,slug) {
-  return bucket.head ? bucket.head('background/'+slug) : bucket.get('background/'+slug);
+  const object=await bucket.get('background/'+slug);
+  if(object?.httpMetadata?.contentType===backgroundColorType) {
+    const color=await new Response(object.body).text();
+    return {color:backgroundColors.includes(color)?color:''};
+  }
+  return object;
 }
 function menuLogo(slug,uploaded) {
   return uploaded ? '/api/restaurants/'+slug+'/logo' : '';
@@ -1139,7 +1146,7 @@ async function api(request, url, env, sections) {
     if(action==='ordering') return json({ordering:publicOrdering(restaurant,env)});
     if (action === 'background') {
       const object=await bucket.get('background/'+slug);
-      return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Фон не найден.',404);
+      return object && object.httpMetadata.contentType!==backgroundColorType ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Фон не найден.',404);
     }
     if (action === 'logo') {
       const object = await bucket.get('logo/'+slug);
@@ -1358,9 +1365,16 @@ async function api(request, url, env, sections) {
     const key='background/'+slug;
     if(method==='GET') {
       const object=await bucket.get(key);
-      return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}) : error('Фон не найден.',404);
+      return object && object.httpMetadata.contentType!==backgroundColorType ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}) : error('Фон не найден.',404);
     }
     if(method==='POST') {
+      if(request.headers.get('Content-Type')?.includes('application/json')) {
+        let data;
+        try {data=await orderBody(request);} catch {return error('Некорректный запрос.');}
+        if(!backgroundColors.includes(data?.color)) return error('Выберите фон из палитры.');
+        await bucket.put(key,data.color,{httpMetadata:{contentType:backgroundColorType}});
+        return json({background:data.color});
+      }
       const maxSize=4*1024*1024;
       if(Number(request.headers.get('Content-Length'))>maxSize+4096) return error('Выберите фон до 4 МБ.',413);
       let file;

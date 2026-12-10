@@ -30,6 +30,19 @@ test('restaurant background upload, replacement, permissions, isolation and rese
  assert.equal((await (await req('/api/manage/guzar/appearance','GET','a')).json()).restaurant.background,background);
  const replacement=await upload('a',Buffer.concat([png,Buffer.from([1])]));assert.equal(replacement.status,200);
  assert.notEqual((await guest()).background,background);
+ const select=(token,color)=>worker.fetch(new Request(origin+'/api/manage/guzar/background',{method:'POST',headers:{Origin:origin,Cookie:'menu_session='+token.repeat(64),'Content-Type':'application/json'},body:JSON.stringify({color})}),env);
+ assert.equal((await select('b','#800020')).status,403);
+ assert.equal((await select('a','#123456')).status,400);
+ for(const color of ['#800020','#808080','#F2C94C','#A8D94F','#77784B','#C4C3A1','#B9DFF2','#A02070','#7041A8','#65AFE8','#808000','#343A40']){
+   assert.equal((await select('a',color)).status,200);
+   assert.equal((await guest()).background,color);
+   assert.equal((await guest('other')).background,'');
+   assert.equal((await (await req('/api/manage/guzar/appearance','GET','a')).json()).restaurant.background,color);
+ }
+ assert.equal((await req(background)).status,404);
+ assert.equal((await upload('a',png)).status,200);
+ assert.equal((await guest()).background,background);
+ assert.equal((await select('a','#800020')).status,200);
  assert.equal((await req('/api/manage/guzar/background','DELETE','b')).status,403);
  assert.equal((await req('/api/manage/guzar/background','DELETE','a')).status,200);
  assert.equal((await guest()).background,'');

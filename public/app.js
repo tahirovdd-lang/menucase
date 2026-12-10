@@ -1430,8 +1430,19 @@ function updateBrand() {
   }
   updateHeaderAccess();
 }
+const backgroundColors=["#800020", "#808080", "#F2C94C", "#A8D94F", "#77784B", "#C4C3A1", "#B9DFF2", "#A02070", "#7041A8", "#65AFE8", "#808000", "#343A40"];
+function setBackgroundColor(node,color) {
+  node.style.setProperty('--menu-background','linear-gradient('+color+','+color+')');
+  // Keep the light menu text readable on bright colors.
+  node.classList.add('preset-menu-background');
+}
 function applyMenuBackground() {
   const value=restaurant?.background;
+  document.body.classList.remove('preset-menu-background');
+  if(!adminPage && slug && backgroundColors.includes(value)) {
+    setBackgroundColor(document.body,value);
+    return;
+  }
   // Only accept the same restaurant's server-generated asset URL.
   const path='/api/restaurants/'+slug+'/background';
   if(!adminPage && slug && typeof value==='string' && (value===path || value.startsWith(path+'?v='))) {
@@ -1464,11 +1475,27 @@ async function editLogo(venue,content) {
       status.textContent='Логотип убран.';
     },'quiet'));
     const section=element('section','','background-editor');
-    section.append(element('h2','Фон меню'),element('p','Установите собственный фон. Он будет виден гостям только этого ресторана.','admin-muted'));
+    section.append(element('h2','Фон меню'),element('p','Выберите фон или загрузите изображение','admin-muted'));
     const preview=element('div','','background-preview');
-    if(background) preview.style.setProperty('--menu-background','url('+JSON.stringify(manager+'/background?'+background.split('?')[1])+')');
+    if(backgroundColors.includes(background)) setBackgroundColor(preview,background);
+    else if(background) preview.style.setProperty('--menu-background','url('+JSON.stringify(manager+'/background?'+background.split('?')[1])+')');
     preview.append(element('strong',venue.name),element('small','Предпросмотр фона'));
-    section.append(preview,form('Сохранить фон',[field('Изображение · JPG, PNG или WebP до 4 МБ','background',{type:'file'})],async body=>{
+    const palette=element('div','','background-palette');
+    palette.setAttribute('role','group');
+    palette.setAttribute('aria-label','Выберите фон');
+    backgroundColors.forEach((color,i)=>{
+      const swatch=button('',async()=>{
+        const result=await request(manager+'/background',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({color})});
+        background=result.background;
+        render(logo);
+        status.textContent='Фон сохранён.';
+      },'background-swatch');
+      swatch.style.setProperty('--swatch',color);
+      swatch.setAttribute('aria-label','Фон '+(i+1));
+      swatch.setAttribute('aria-pressed',String(background===color));
+      palette.append(swatch);
+    });
+    section.append(palette,preview,form('Сохранить фон',[field('Изображение · JPG, PNG или WebP до 4 МБ','background',{type:'file'})],async body=>{
       const result=await request(manager+'/background',{method:'POST',body});
       background=result.background;
       render(logo);
