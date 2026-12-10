@@ -719,6 +719,12 @@ async function menuItems(bucket,prefix) {
   return (await all(bucket,prefix)).sort((a,b)=>a.created-b.created);
 }
 
+function menuBackground(slug,uploaded) {
+  return uploaded ? '/api/restaurants/'+slug+'/background?v='+encodeURIComponent(uploaded.etag ?? '') : '';
+}
+async function backgroundAsset(bucket,slug) {
+  return bucket.head ? bucket.head('background/'+slug) : bucket.get('background/'+slug);
+}
 function menuLogo(slug,uploaded) {
   return uploaded ? '/api/restaurants/'+slug+'/logo' : '';
 }
@@ -1131,6 +1137,10 @@ async function api(request, url, env, sections) {
     const restaurant = validVenue && await read(bucket,'restaurant/'+slug);
     if (!restaurant || restaurant.enabled===false) return error('Меню ресторана временно недоступно.',404);
     if(action==='ordering') return json({ordering:publicOrdering(restaurant,env)});
+    if (action === 'background') {
+      const object=await bucket.get('background/'+slug);
+      return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Фон не найден.',404);
+    }
     if (action === 'logo') {
       const object = await bucket.get('logo/'+slug);
       return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'no-cache','X-Content-Type-Options':'nosniff'}}) : error('Логотип не найден.',404);
@@ -1151,7 +1161,7 @@ async function api(request, url, env, sections) {
       if (categoryEnabled(restaurant,category)&&await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
     }
     const logo = await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
-    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),ordering:publicOrdering(restaurant,env),categoryVisibility:categoryVisibility(restaurant),businessLunchHours:categoryEnabled(restaurant,'business-lunch')?lunchHours(restaurant):null},items,categoryPhotos});
+    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),background:menuBackground(slug,await backgroundAsset(bucket,slug)),ordering:publicOrdering(restaurant,env),categoryVisibility:categoryVisibility(restaurant),businessLunchHours:categoryEnabled(restaurant,'business-lunch')?lunchHours(restaurant):null},items,categoryPhotos});
   }
   const token = cookieValue(request,'menu_session');
   const session = token && /^[a-f0-9]{64}$/.test(token) && await read(bucket,await sessionKey(token));
@@ -1228,7 +1238,7 @@ async function api(request, url, env, sections) {
           cursor=page.truncated ? page.cursor : undefined;
         } while(cursor);
       }
-      for(const objectKey of ['logo/'+body.slug,noticeKey(body.slug)])
+      for(const objectKey of ['logo/'+body.slug,'background/'+body.slug,noticeKey(body.slug)])
         await bucket.delete(objectKey);
       await bucket.delete(key);
       return json({ok:true});
@@ -1344,6 +1354,27 @@ async function api(request, url, env, sections) {
     const asset=await bucket.get(action==='logo' ? 'logo/'+slug : 'photo/'+slug+'/'+id);
     return asset ? new Response(asset.body,{headers:{'Content-Type':asset.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}) : error('Изображение не найдено.',404);
   }
+  if (action==='background') {
+    const key='background/'+slug;
+    if(method==='GET') {
+      const object=await bucket.get(key);
+      return object ? new Response(object.body,{headers:{'Content-Type':object.httpMetadata.contentType,'Cache-Control':'private, no-store','X-Content-Type-Options':'nosniff'}}) : error('Фон не найден.',404);
+    }
+    if(method==='POST') {
+      const maxSize=4*1024*1024;
+      if(Number(request.headers.get('Content-Length'))>maxSize+4096) return error('Выберите фон до 4 МБ.',413);
+      let file;
+      try {file=(await request.formData()).get('background');} catch {return error('Не удалось прочитать изображение.');}
+      if(!(file instanceof File)||!file.size) return error('Выберите изображение.');
+      if(file.size>maxSize) return error('Выберите фон до 4 МБ.',413);
+      const type=await photoInfo(file);
+      if(!type) return error('Загрузите JPG, PNG или WebP.');
+      const saved=await bucket.put(key,file.stream(),{httpMetadata:{contentType:type}});
+      return json({background:menuBackground(slug,saved)});
+    }
+    if(method==='DELETE') {await bucket.delete(key);return json({ok:true});}
+    return error('Действие не поддерживается.',405);
+  }
   if (method === 'POST' && action === 'logo') {
     const maxSize = 2097152;
     if (Number(request.headers.get('Content-Length')) > maxSize+4096) return error('Логотип должен весить до 2 МБ.',413);
@@ -1383,7 +1414,7 @@ async function api(request, url, env, sections) {
   if (method === 'GET') {
     if (action==='appearance') {
       const logo=await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
-      return json({restaurant:{logo:menuLogo(slug,logo)}});
+      return json({restaurant:{logo:menuLogo(slug,logo),background:menuBackground(slug,await backgroundAsset(bucket,slug))}});
     }
     return json({items:(await menuItems(bucket,prefix)).map(menuItemView),categoryVisibility:categoryVisibility(venue),businessLunchHours:lunchHours(venue)});
   }
@@ -1565,4 +1596,5 @@ export function app(assets,sectionIds) {
     }
   }};
 }
+
 

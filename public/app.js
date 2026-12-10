@@ -1430,11 +1430,21 @@ function updateBrand() {
   }
   updateHeaderAccess();
 }
+function applyMenuBackground() {
+  const value=restaurant?.background;
+  // Only accept the same restaurant's server-generated asset URL.
+  const path='/api/restaurants/'+slug+'/background';
+  if(!adminPage && slug && typeof value==='string' && (value===path || value.startsWith(path+'?v='))) {
+    const url=new URL(value,location.origin);
+    document.body.style.setProperty('--menu-background','url('+JSON.stringify(url.pathname+url.search)+')');
+  } else document.body.style.removeProperty('--menu-background');
+}
 async function editLogo(venue,content) {
   const manager='/api/manage/'+venue.slug;
   const {restaurant:details}=await request(manager+'/appearance');
   const endpoint=manager+'/logo';
 
+  let background=details.background;
   function render(logo) {
     content.replaceChildren(element('h2','Логотип'),element('p','Логотип будет виден гостям в шапке меню.','admin-muted'));
     if (logo) {
@@ -1453,6 +1463,24 @@ async function editLogo(venue,content) {
       render('');
       status.textContent='Логотип убран.';
     },'quiet'));
+    const section=element('section','','background-editor');
+    section.append(element('h2','Фон меню'),element('p','Установите собственный фон. Он будет виден гостям только этого ресторана.','admin-muted'));
+    const preview=element('div','','background-preview');
+    if(background) preview.style.setProperty('--menu-background','url('+JSON.stringify(manager+'/background?'+background.split('?')[1])+')');
+    preview.append(element('strong',venue.name),element('small','Предпросмотр фона'));
+    section.append(preview,form('Сохранить фон',[field('Изображение · JPG, PNG или WebP до 4 МБ','background',{type:'file'})],async body=>{
+      const result=await request(manager+'/background',{method:'POST',body});
+      background=result.background;
+      render(logo);
+      status.textContent='Фон сохранён.';
+    }));
+    if(background) section.append(button('Вернуть стандартный фон',async()=>{
+      await request(manager+'/background',{method:'DELETE'});
+      background='';
+      render(logo);
+      status.textContent='Стандартный фон восстановлен.';
+    },'quiet'));
+    content.append(section);
   }
 
   render(details.logo);
@@ -1460,6 +1488,7 @@ async function editLogo(venue,content) {
 async function refreshMenu() {
   const data=await request('/api/restaurants/'+slug);
   restaurant=data.restaurant;
+  applyMenuBackground();
   items=data.items;
   categoryPhotos=data.categoryPhotos ?? {};
   renderCartBar();
@@ -1505,7 +1534,7 @@ selector.onchange=()=>{
   applyLanguage();
   // Background translation may have finished since this menu was opened.
   if(slug && !adminPage && restaurant) request('/api/restaurants/'+slug).then(data=>{
-    items=data.items;restaurant=data.restaurant;categoryPhotos=data.categoryPhotos??{};renderCartBar();
+    items=data.items;restaurant=data.restaurant;categoryPhotos=data.categoryPhotos??{};applyMenuBackground();renderCartBar();
     if(dishId) showDish(items.find(item=>item.id===dishId));
     else draw();
   }).catch(()=>{});
@@ -1812,6 +1841,7 @@ if (adminPage) {
         const before=JSON.stringify([restaurant,items,categoryPhotos]);
         restaurant=data.restaurant;items=data.items;categoryPhotos=data.categoryPhotos??{};
         if(before===JSON.stringify([restaurant,items,categoryPhotos]))return;
+        applyMenuBackground();
         renderCartBar();
         if(dishId)showDish(items.find(x=>x.id===dishId));
         else {index=Math.max(0,visibleItems().findIndex(item=>item.id===selected));draw();}
@@ -1820,4 +1850,5 @@ if (adminPage) {
   },5000);
   request('/api/me').then(data=>{me=data;updateHeaderAccess();}).catch(()=>{});
 }
+
 
