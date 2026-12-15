@@ -1129,11 +1129,31 @@ async function billing(request,bucket,slug,month) {
   return result ? json({days:paid,revision:result.etag}) : error('Календарь уже изменился. Откройте его заново.',409);
 }
 
+// Read-only TG Studio Hub integration. Returns aggregate counts, never identities or restaurant names.
+async function hubMetrics(request,url,env) {
+  if(request.method!=='GET')return error('Method not allowed',405);
+  const secret=String(env.HUB_METRICS_TOKEN||'');
+  if(secret.length<32)return error('Integration not configured',503);
+  if(await hash(request.headers.get('Authorization')||'')!==await hash('Bearer '+secret))return error('Unauthorized',401);
+  const from=url.searchParams.get('from'),to=url.searchParams.get('to');
+  const validDate=s=>typeof s==='string'&&/^\d{4}-\d{2}-\d{2}$/.test(s)&&Number.isFinite(Date.parse(s))&&new Date(s).toISOString().slice(0,10)===s;
+  if(!validDate(from)||!validDate(to)||from>to||(Date.parse(to)-Date.parse(from))>31*86400000)return error('Invalid period',400);
+  const day=s=>typeof s==='string'&&Number.isFinite(Date.parse(s))?new Intl.DateTimeFormat('en-CA',{timeZone:'Asia/Tashkent',year:'numeric',month:'2-digit',day:'2-digit'}).format(new Date(s)):null;
+  const inRange=s=>{const d=day(s);return d!==null&&d>=from&&d<=to};
+  const entries=(await all(env.BUCKET,'restaurant/')).filter(v=>v.registeredBy);
+  const registered=entries.filter(v=>inRange(v.hubRegisteredAt));
+  const approved=entries.filter(v=>inRange(v.hubApprovedAt));
+  const sources={};
+  for(const v of registered){const label=['Google','Instagram','Telegram','Yandex','Direct','QR / referral','Other','Unknown'].includes(v.hubSource)?v.hubSource:'Unknown';sources[label]=(sources[label]||0)+1;}
+  return json({from,to,registrations:registered.length,approved:approved.length,activeTotal:entries.filter(v=>v.enabled!==false).length,pendingTotal:entries.filter(v=>v.enabled===false).length,unknownRegistrationDate:entries.filter(v=>!day(v.hubRegisteredAt)).length,sources});
+}
+
 async function api(request, url, env, sections) {
   const bucket = env.BUCKET;
   const parts = url.pathname.split('/').slice(2);
   const [route, slug, action, id] = parts;
   const method = request.method;
+  if (url.pathname==='/api/hub/metrics') return hubMetrics(request,url,env);
   if (url.pathname==='/api/registration-bot') return registrationBot(request,env);
   const validVenue=slugValid(slug ?? '');
   const prefix='item/'+slug+'/';
@@ -1213,7 +1233,8 @@ async function api(request, url, env, sections) {
     const contactEmail=email ? (active.address || email) : gmail(body.email) && body.email.trim().toLowerCase();
     if (!contactEmail) return error('Укажите контактный адрес @gmail.com.');
     const registrationContact={firstName,lastName,phone,email:contactEmail};
-    const venue=await createRestaurant(bucket,slug,{name,admins:[identity],enabled:false,registeredBy:identity,registrationContact});
+    const hubSource=['Google','Instagram','Telegram','Yandex','Direct','QR / referral','Other','Unknown'].includes(body.hubSource)?body.hubSource:'Unknown';
+    const venue=await createRestaurant(bucket,slug,{name,admins:[identity],enabled:false,registeredBy:identity,registrationContact,hubRegisteredAt:new Date().toISOString(),hubSource});
     if (!venue) return error('Не удалось подобрать адрес. Уточните название ресторана.',409);
     return json({restaurant:{name,slug:venue.slug,enabled:false}},201);
   }
@@ -1268,7 +1289,7 @@ async function api(request, url, env, sections) {
         return json({status:env.REGISTRATION_BOT_PUBLIC_KEY ? 'queued' : 'pending'});
       }
       if (typeof body.enabled!=='boolean') return error('Укажите состояние ресторана.');
-      const updated=await bucket.put(key,JSON.stringify({...venue,enabled:body.enabled}),{onlyIf:{etagMatches:current.etag}});
+      const updated=await bucket.put(key,JSON.stringify({...venue,enabled:body.enabled,...(venue.registeredBy&&body.enabled&&!venue.hubApprovedAt?{hubApprovedAt:new Date().toISOString()}:{})}),{onlyIf:{etagMatches:current.etag}});
       return updated ? json({enabled:body.enabled}) : error('Состояние изменилось. Обновите страницу.',409);
     }
     const admin=body.action==='revoke' && /^telegram:[1-9][0-9]{0,15}$/.test(body.email ?? '') ? body.email : gmail(body.email);

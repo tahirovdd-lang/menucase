@@ -1,3 +1,19 @@
+function hubRegistrationSource(){
+ try{
+  if(navigator.doNotTrack==='1'||navigator.globalPrivacyControl===true)return 'Unknown';
+  const tag=(new URL(location.href).searchParams.get('utm_source')||'').toLowerCase(),ref=document.referrer?new URL(document.referrer).hostname.toLowerCase():'';
+  const stored=sessionStorage.getItem('hub-menu-registration-source');
+  if(!tag&&stored)return stored;
+  if(location.pathname!=='/'&&!tag)return 'Unknown';
+  if(!tag&&ref===location.hostname)return 'Unknown';
+  const value=tag||ref;
+  const source=/instagram|^ig$/.test(value)?'Instagram':/google/.test(value)?'Google':/telegram|t\.me|^tg$/.test(value)?'Telegram':/yandex|ya\.ru/.test(value)?'Yandex':/qr|referral/.test(value)?'QR / referral':value?'Other':'Direct';
+  if(location.pathname==='/'||tag)sessionStorage.setItem('hub-menu-registration-source',source);
+  return source;
+ }catch{return 'Unknown'}
+}
+if(location.pathname==='/')hubRegistrationSource();
+
 import {languages,nutritionLabels,sectionTranslations,sectionCategories} from './languages.js';
 import {flags} from './flags.js';
 import {qrMatrix} from './qr-encoder.js';
@@ -685,6 +701,7 @@ async function cabinet() {
         const details=Object.fromEntries(data);
         details.phone='+998'+details.phone;
         details.slug=restaurantSlug(details.name);
+        details.hubSource=hubRegistrationSource();
         const {restaurant:entry}=await request('/api/register',{
           method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(details)
         });
