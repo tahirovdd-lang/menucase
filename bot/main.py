@@ -11,6 +11,7 @@ from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+from bot.hub_metrics import BotMetrics
 
 
 LOGGER = logging.getLogger("menucase")
@@ -294,6 +295,7 @@ def run():
         LOGGER.warning("Не удалось получить имя бота от Telegram.")
     Thread(target=notify_registrations, args=(token, key), daemon=True).start()
     Thread(target=notify_orders, args=(token, key), daemon=True).start()
+    metrics = BotMetrics(Path(os.getenv("MENUCASE_DATA_DIR", "/app/data")), key.private_bytes_raw())
     offset = 0
     while True:
         try:
@@ -301,6 +303,7 @@ def run():
                 "offset": offset, "timeout": 25, "allowed_updates": ["message", "callback_query"],
             })
             for update in updates:
+                metrics.record(update)
                 if "callback_query" in update:
                     order_callback(update["callback_query"], key, token)
                     offset = update["update_id"] + 1

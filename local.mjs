@@ -1,4 +1,5 @@
 import {createServer} from 'node:http';
+import {botMetricsResponse} from './hub-bot-metrics.mjs';
 import {Readable} from 'node:stream';
 import {createLocalBucket} from './local-bucket.mjs';
 import {fileURLToPath} from 'node:url';
@@ -80,6 +81,7 @@ createServer(async (incoming,outgoing)=>{
     const requestOrigin=publicOrigin || (trustedHost && forwardedProto==='https' ? 'https://'+publicHost : origin);
     const url=new URL(incoming.url,requestOrigin);
     if (url.origin!==requestOrigin) {outgoing.writeHead(400).end();return;}
+    if (url.pathname==='/api/hub/bot-metrics') {await botMetricsResponse(incoming,outgoing,url,process.env);return;}
     const init={method:incoming.method,headers:incoming.headers};
     if (!['GET','HEAD'].includes(incoming.method)) {
       init.body=Readable.toWeb(incoming);
