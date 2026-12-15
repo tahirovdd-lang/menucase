@@ -51,5 +51,62 @@ const source=/instagram|^ig$/.test(s)?'Instagram':/google/.test(s)?'Google':/yan
 request({id:crypto.randomUUID(),kind:'visit',source}).then(r=>{if(r.ok)try{sessionStorage.setItem(key,String(now))}catch{}}).catch(()=>{});
 }catch{}})();
 </script>
+<script id="menucase-ga4">
+(()=>{
+'use strict';
+const id='G-MZZVQ1CWQ0',key='menucase-ga4-consent-v1';
+if(!['menucase.uz','www.menucase.uz'].includes(location.hostname))return;
+if(location.pathname!=='/'||location.hash||window.Capacitor?.isNativePlatform?.()===true)return;
+const safeKeys=['utm_source','utm_medium','utm_campaign','utm_content','utm_term','gclid','yclid','fbclid'];
+if(Array.from(new URL(location.href).searchParams.keys()).some(k=>!safeKeys.includes(k)))return;
+if(navigator.globalPrivacyControl||navigator.doNotTrack==='1'||window.doNotTrack==='1')return;
+const words={
+ru:['Настройки аналитики','Разрешить Google Analytics учитывать посещения? Это помогает улучшать сайт. Рекламные идентификаторы отключены.','Разрешить','Отклонить'],
+uz:['Tahlil sozlamalari','Google Analytics orqali tashriflarni hisoblashga ruxsat berasizmi? Bu saytni yaxshilashga yordam beradi. Reklama identifikatorlari o‘chirilgan.','Ruxsat berish','Rad etish'],
+en:['Analytics preferences','Allow Google Analytics to count visits? This helps improve the website. Advertising identifiers are disabled.','Allow','Decline'],
+tj:['Танзимоти таҳлил','Ба Google Analytics иҷозат медиҳед, ки ташрифҳоро ҳисоб кунад? Ин ба беҳтаршавии сомона мусоидат мекунад. Идентификаторҳои таблиғотӣ хомӯшанд.','Иҷозат','Рад кардан']};
+const read=()=>{try{return localStorage.getItem(key)}catch{return null}};
+const save=v=>{try{localStorage.setItem(key,v)}catch{}};
+let started=false;
+function start(){
+ if(started||location.pathname!=='/'||location.hash||Array.from(new URL(location.href).searchParams.keys()).some(k=>!safeKeys.includes(k)))return;started=true;
+ window['ga-disable-'+id]=false;
+ window.dataLayer=window.dataLayer||[];
+ const gtag=function(){window.dataLayer.push(arguments)};
+ window.gtag=gtag;
+ gtag('consent','default',{analytics_storage:'denied',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});
+ gtag('consent','update',{analytics_storage:'granted',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});
+ gtag('js',new Date());
+ const p=new URLSearchParams(location.search);
+ const raw=(p.get('utm_source')||'').toLowerCase(),medium=(p.get('utm_medium')||'').toLowerCase();
+ const known={google:'google',googleads:'google',adwords:'google',instagram:'instagram',ig:'instagram',telegram:'telegram',tg:'telegram',yandex:'yandex',qr:'qr',direct:'direct',facebook:'facebook'};
+ const safe=new URLSearchParams();
+ if(Object.hasOwn(known,raw))safe.set('utm_source',known[raw]);
+ if(['cpc','ppc','paid','paid_social','social','organic','referral','qr','email','display'].includes(medium))safe.set('utm_medium',medium);
+ const loc=location.origin+'/' +(safe.size?'?'+safe.toString():'');
+ let ref='';try{const u=new URL(document.referrer);if(['https:','http:'].includes(u.protocol))ref=u.origin+'/'}catch{}
+ const config={page_location:loc,page_referrer:ref,page_title:'MenuCase',send_page_view:false,allow_google_signals:false,allow_ad_personalization_signals:false};
+ gtag('config',id,config);
+ gtag('event','page_view',{page_location:loc,page_referrer:ref,page_title:'MenuCase',send_to:id});
+ const tag=document.createElement('script');tag.async=true;tag.src='https://www.googletagmanager.com/gtag/js?id='+id;document.head.appendChild(tag);
+}
+const box=document.createElement('aside');
+box.setAttribute('aria-label','Analytics consent');
+Object.assign(box.style,{position:'fixed',bottom:'12px',left:'12px',right:'12px',maxWidth:'460px',zIndex:'10001',background:'#fff',color:'#13243b',border:'1px solid #d6e5e9',borderRadius:'14px',padding:'15px',boxShadow:'0 8px 30px #071d3833',fontSize:'14px'});
+const message=document.createElement('p');message.style.margin='0 0 10px';
+const buttons=document.createElement('div');Object.assign(buttons.style,{display:'flex',gap:'10px',flexWrap:'wrap'});
+const accept=document.createElement('button'),decline=document.createElement('button');
+for(const b of [accept,decline]){b.type='button';Object.assign(b.style,{border:'1px solid #2563eb',padding:'8px 14px',borderRadius:'8px',cursor:'pointer',fontWeight:'600',color:'#2563eb',background:'#fff'});buttons.appendChild(b)}
+box.append(message,buttons);document.body.appendChild(box);
+const settings=document.createElement('button');settings.type='button';Object.assign(settings.style,{border:'0',background:'transparent',color:'inherit',textDecoration:'underline',cursor:'pointer',fontSize:'12px'});const settingsWrap=document.createElement('div');Object.assign(settingsWrap.style,{textAlign:'center',padding:'10px 12px 16px',color:'#64748b'});settingsWrap.appendChild(settings);document.body.appendChild(settingsWrap);
+function translate(){const w=words[document.documentElement.lang]||words.ru;settings.textContent=w[0];box.setAttribute('aria-label',w[0]);message.textContent=w[1];accept.textContent=w[2];decline.textContent=w[3]}
+translate();new MutationObserver(translate).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
+const hide=()=>{box.style.display='none'};
+settings.addEventListener('click',()=>{box.style.display='block';accept.focus()});
+accept.addEventListener('click',()=>{save('yes');hide();start()});
+decline.addEventListener('click',()=>{save('no');hide();window['ga-disable-'+id]=true;if(started){window.gtag?.('consent','update',{analytics_storage:'denied',ad_storage:'denied',ad_user_data:'denied',ad_personalization:'denied'});location.reload()}});
+const choice=read();if(choice==='yes'){hide();start()}else if(choice==='no')hide();
+})();
+</script>
 </html>
 
