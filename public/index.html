@@ -28,5 +28,28 @@
   <div id="controls"></div>
 </section>
 <script type="module" src="/app.js"></script>
+<script data-tg-hub-analytics>
+(()=>{try{
+if(location.pathname!=='/' || navigator.doNotTrack==='1' || navigator.globalPrivacyControl===true)return;
+const endpoint='https://bot-1797347376-6297-tahirov-dd.bothost.tech/api/v1/web/menu';
+const u=new URL(location.href);
+const request=body=>fetch(endpoint,{method:'POST',headers:{'Content-Type':'text/plain'},body:JSON.stringify(body),keepalive:true,credentials:'omit',referrerPolicy:'no-referrer'});
+if(u.searchParams.get('hub_check')==='1'){
+  const notice=document.createElement('p');notice.textContent='TG Studio Hub: проверка соединения…';notice.setAttribute('role','status');
+  document.body.append(notice);
+  request({kind:'check'}).then(async r=>{const d=await r.json();notice.textContent=r.ok&&d.diagnostic&&d.counted===false?'TG Studio Hub: соединение работает, тест не учтён':'TG Studio Hub: ошибка соединения';}).catch(()=>{notice.textContent='TG Studio Hub: ошибка соединения';});
+  return;
+}
+const key='tg-hub-menu-visit-v1',now=Date.now();let previous=0;
+try{previous=Number(sessionStorage.getItem(key)||0)}catch{}
+if(now-previous<1800000)return;
+const tag=(u.searchParams.get('utm_source')||'').toLowerCase();
+const ref=document.referrer?new URL(document.referrer).hostname.toLowerCase():'';
+if(!tag&&(ref===location.hostname||ref==='www.menucase.uz'||ref==='menucase.uz'))return;
+const s=tag||ref;
+const source=/instagram|^ig$/.test(s)?'Instagram':/google/.test(s)?'Google':/yandex|ya\.ru/.test(s)?'Yandex':/telegram|t\.me|^tg$/.test(s)?'Telegram':/qr|referral/.test(s)?'QR / referral':s?'Other':'Direct';
+request({id:crypto.randomUUID(),kind:'visit',source}).then(r=>{if(r.ok)try{sessionStorage.setItem(key,String(now))}catch{}}).catch(()=>{});
+}catch{}})();
+</script>
 </html>
 
