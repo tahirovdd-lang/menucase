@@ -1854,7 +1854,7 @@ async function showOrders(venue,content){
 if (slug) document.documentElement.classList.add('restaurant-menu');
 applyLanguage();
 if (adminPage) {
-  document.title='Кабинет администратора · На столе';
+  document.title='Кабинет администратора · MenuCase';
   const page=$('#admin-page');
   page.hidden=false;
   $('main').replaceChildren(page);

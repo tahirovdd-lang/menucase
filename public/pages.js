@@ -301,7 +301,7 @@ function showDish(item) {
     main.replaceChildren(page);
     return;
   }
-  document.title=item.name+' · На столе';
+  document.title=item.name+' · MenuCase';
   const layout=element('div','','dish-layout');
   const copy=element('div','','dish-copy');
   const categoryName=sectionName(item.section) ?? t(item.category);
