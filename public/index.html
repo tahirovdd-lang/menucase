@@ -54,17 +54,17 @@ request({id:crypto.randomUUID(),kind:'visit',source}).then(r=>{if(r.ok)try{sessi
 <script id="menucase-ga4">
 (()=>{
 'use strict';
-const id='G-MZZVQ1CWQ0',key='menucase-ga4-consent-v1';
+const id='G-MZZVQ1CWQ0',key='menucase-analytics-consent-v2',ymId=115149072;
 if(!['menucase.uz','www.menucase.uz'].includes(location.hostname))return;
 if(location.pathname!=='/'||location.hash||window.Capacitor?.isNativePlatform?.()===true)return;
 const safeKeys=['utm_source','utm_medium','utm_campaign','utm_content','utm_term','gclid','yclid','fbclid'];
 if(Array.from(new URL(location.href).searchParams.keys()).some(k=>!safeKeys.includes(k)))return;
 if(navigator.globalPrivacyControl||navigator.doNotTrack==='1'||window.doNotTrack==='1')return;
 const words={
-ru:['Настройки аналитики','Разрешить Google Analytics учитывать посещения? Это помогает улучшать сайт. Рекламные идентификаторы отключены.','Разрешить','Отклонить'],
-uz:['Tahlil sozlamalari','Google Analytics orqali tashriflarni hisoblashga ruxsat berasizmi? Bu saytni yaxshilashga yordam beradi. Reklama identifikatorlari o‘chirilgan.','Ruxsat berish','Rad etish'],
-en:['Analytics preferences','Allow Google Analytics to count visits? This helps improve the website. Advertising identifiers are disabled.','Allow','Decline'],
-tj:['Танзимоти таҳлил','Ба Google Analytics иҷозат медиҳед, ки ташрифҳоро ҳисоб кунад? Ин ба беҳтаршавии сомона мусоидат мекунад. Идентификаторҳои таблиғотӣ хомӯшанд.','Иҷозат','Рад кардан']};
+ru:['Настройки аналитики','Разрешить Google Analytics и Яндекс Метрике учитывать посещения? Это помогает улучшать сайт. Рекламные идентификаторы отключены.','Разрешить','Отклонить'],
+uz:['Tahlil sozlamalari','Google Analytics va Yandex Metrica orqali tashriflarni hisoblashga ruxsat berasizmi? Bu saytni yaxshilashga yordam beradi. Reklama identifikatorlari o‘chirilgan.','Ruxsat berish','Rad etish'],
+en:['Analytics preferences','Allow Google Analytics and Yandex Metrica to count visits? This helps improve the website. Advertising identifiers are disabled.','Allow','Decline'],
+tj:['Танзимоти таҳлил','Ба Google Analytics ва Yandex Metrica иҷозат медиҳед, ки ташрифҳоро ҳисоб кунанд? Ин ба беҳтаршавии сомона мусоидат мекунад. Идентификаторҳои таблиғотӣ хомӯшанд.','Иҷозат','Рад кардан']};
 const read=()=>{try{return localStorage.getItem(key)}catch{return null}};
 const save=v=>{try{localStorage.setItem(key,v)}catch{}};
 let started=false;
@@ -89,6 +89,12 @@ function start(){
  gtag('config',id,config);
  gtag('event','page_view',{page_location:loc,page_referrer:ref,page_title:'MenuCase',send_to:id});
  const tag=document.createElement('script');tag.async=true;tag.src='https://www.googletagmanager.com/gtag/js?id='+id;document.head.appendChild(tag);
+ // Count the public landing page only, not restaurant or admin routes.
+ window.ym=window.ym||function(){(window.ym.a=window.ym.a||[]).push(arguments)};
+ window.ym.l=window.ym.l||Date.now();
+ window.ym(ymId,'init',{defer:true,ssr:true,clickmap:false,trackLinks:false,trackHash:false,webvisor:false,ecommerce:false,accurateTrackBounce:true,disableYtm:true,sendTitle:false});
+ window.ym(ymId,'hit',loc,{referer:ref,title:'MenuCase'});
+ const ymTag=document.createElement('script');ymTag.async=true;ymTag.src='https://mc.yandex.ru/metrika/tag.js?id='+ymId;document.head.appendChild(ymTag);
 }
 const box=document.createElement('aside');
 box.setAttribute('aria-label','Analytics consent');
