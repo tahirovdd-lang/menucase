@@ -40,7 +40,10 @@ test('social links are private per restaurant, validated and shown only when ena
 test('review window and button labels exist in every menu language',async()=>{
  const src=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
  const code=src.slice(src.indexOf('const reviewPlatforms='),src.indexOf('function externalSocialLink('));
- const {socialWords,reviewPlatformNames}=new Function(code+';return {socialWords,reviewPlatformNames};')();
+ const {socialWords,reviewPlatformNames,reviewPlatformLogos}=new Function(code+';return {socialWords,reviewPlatformNames,reviewPlatformLogos};')();
+ assert.deepEqual(Object.keys(reviewPlatformLogos),['google','yandex','gis','tripadvisor']);
+ for(const key of ['google','yandex','gis']) assert.match(reviewPlatformLogos[key],/^data:image\/png;base64,iVBORw0KGgo/);
+ assert.match(reviewPlatformLogos.tripadvisor,/^data:image\/svg\+xml,/);
  for(const lang of ['ru','uz','en','tg','tr','zh','es']){
   assert.equal(socialWords[lang].length,4);assert.ok(socialWords[lang].every(Boolean));assert.equal(Object.keys(reviewPlatformNames[lang]).length,4);
  }
@@ -58,13 +61,16 @@ test('guest buttons and dialog display only configured links, open externally an
  const {renderSocialLinks}=new Function('element','link','button','$','document','restaurant','languageCode','adminPage','slug','dishId',code+';return {renderSocialLinks};')(
  el,(label,url)=>Object.assign(el('a',label),{href:url}),(label,run,cls)=>Object.assign(el('button',label,cls),{run}),sel=>sel==='.menu-heading'?heading:sel==='.review-dialog[open]'?active:null,doc,restaurant,'en',false,'one',null);
  renderSocialLinks();assert.equal(heading.children.length,0);
- restaurant.socialLinks={instagram:'https://instagram.com/example',google:'https://g.page/example/review',gis:'https://2gis.uz/example'};
+ restaurant.socialLinks={instagram:'https://instagram.com/example',google:'https://g.page/example/review',yandex:'https://yandex.uz/maps/org/example/',gis:'https://2gis.uz/example',tripadvisor:'https://www.tripadvisor.com/Restaurant_Review-example'};
  renderSocialLinks();
  const bar=heading.children[0];assert.equal(bar.children.length,2);
  const [inst,review]=bar.children;assert.equal(inst.target,'_blank');assert.equal(inst.rel,'noopener noreferrer');assert.equal(review.text,'Leave a review');
  review.run();assert.equal(active.open,true);
- const list=active.children[2];assert.deepEqual(list.children.map(n=>n.text),['Google Maps','2GIS']);
- assert.deepEqual(list.children.map(n=>n.href),[restaurant.socialLinks.google,restaurant.socialLinks.gis]);
+ const list=active.children[2];assert.deepEqual(list.children.map(n=>n.text),['Google Maps','Yandex Maps','2GIS','Tripadvisor']);
+ assert.deepEqual(list.children.map(n=>n.href),[restaurant.socialLinks.google,restaurant.socialLinks.yandex,restaurant.socialLinks.gis,restaurant.socialLinks.tripadvisor]);
+ for(const [i,key] of ['google','yandex','gis','tripadvisor'].entries()){
+  const icon=list.children[i].children[0];assert.equal(icon.tag,'img');assert.equal(icon.alt,'');assert.ok(icon.className.includes('review-platform-logo-'+key));assert.match(icon.src,/^data:image\//);
+ }
  assert.ok(list.children.every(n=>n.target==='_blank'&&n.rel==='noopener noreferrer'));
  active.children[3].run();assert.equal(active,null);
  restaurant.socialLinks={instagram:restaurant.socialLinks.instagram};renderSocialLinks();assert.equal(heading.children[0].children.length,1);
