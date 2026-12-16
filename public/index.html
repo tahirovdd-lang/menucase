@@ -98,8 +98,8 @@ const buttons=document.createElement('div');Object.assign(buttons.style,{display
 const accept=document.createElement('button'),decline=document.createElement('button');
 for(const b of [accept,decline]){b.type='button';Object.assign(b.style,{border:'1px solid #2563eb',padding:'8px 14px',borderRadius:'8px',cursor:'pointer',fontWeight:'600',color:'#2563eb',background:'#fff'});buttons.appendChild(b)}
 box.append(message,buttons);document.body.appendChild(box);
-const settings=document.createElement('button');settings.type='button';Object.assign(settings.style,{border:'0',background:'transparent',color:'inherit',textDecoration:'underline',cursor:'pointer',fontSize:'12px'});const settingsWrap=document.createElement('div');Object.assign(settingsWrap.style,{textAlign:'center',padding:'10px 12px 16px',color:'#64748b'});settingsWrap.appendChild(settings);document.body.appendChild(settingsWrap);
-function translate(){const w=words[document.documentElement.lang]||words.ru;settings.textContent=w[0];box.setAttribute('aria-label',w[0]);message.textContent=w[1];accept.textContent=w[2];decline.textContent=w[3]}
+const settings=document.createElement('button');settings.type='button';settings.textContent='⚙';Object.assign(settings.style,{display:'inline-flex',alignItems:'center',justifyContent:'center',width:'36px',height:'36px',padding:'0',flexShrink:'0',border:'1px solid #ffffff36',borderRadius:'50%',background:'transparent',color:'inherit',cursor:'pointer',fontSize:'18px',lineHeight:'1'});document.querySelector('header .header-actions').appendChild(settings);
+function translate(){const w=words[document.documentElement.lang]||words.ru;settings.setAttribute('aria-label',w[0]);settings.title=w[0];box.setAttribute('aria-label',w[0]);message.textContent=w[1];accept.textContent=w[2];decline.textContent=w[3]}
 translate();new MutationObserver(translate).observe(document.documentElement,{attributes:true,attributeFilter:['lang']});
 const hide=()=>{box.style.display='none'};
 settings.addEventListener('click',()=>{box.style.display='block';accept.focus()});
