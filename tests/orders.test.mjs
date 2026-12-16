@@ -207,3 +207,25 @@ test('ordering link stays visible and either opens centered dialog or navigates 
   await click();
   assert.equal(prevented,false);assert.equal(checks,2);
 });
+
+test('owner restaurant list switch changes only the selected restaurant permission and rolls back failed writes',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const src=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+  const code=src.slice(src.indexOf('function restaurantOrderingToggle('),src.indexOf('async function showOrdering('));
+  const calls=[],status={textContent:''};let fail=false;
+  const make=new Function('orderCheckbox','orderApi','attempt','status',code+';return restaurantOrderingToggle;')(
+    (label,checked)=>{const input={checked,setAttribute(){}};return {label,querySelector:()=>input};},
+    async(path,body)=>{calls.push({path,body});if(fail)throw Error('failed');return {settings:{allowed:body.allowed,enabled:false}};},
+    async run=>{try{await run();}catch{}},status);
+  const one={slug:'one',name:'One',ordering:{allowed:false}},two={slug:'two',name:'Two',ordering:{allowed:true}};
+  const first=make(one),second=make(two),a=first.querySelector('input'),b=second.querySelector('input');
+  assert.equal(first.label,'Приём заказов');
+  assert.equal(a.checked,false);assert.equal(b.checked,true);
+  a.checked=true;await a.onchange();
+  assert.deepEqual(calls[0],{path:'/api/manage/one/ordering',body:{action:'permission',allowed:true}});
+  assert.equal(one.ordering.allowed,true);assert.equal(two.ordering.allowed,true);
+  fail=true;b.checked=false;await b.onchange();
+  assert.equal(b.checked,true);assert.equal(b.disabled,false);
+  fail=false;a.checked=false;await a.onchange();
+  assert.equal(one.ordering.allowed,false);assert.equal(two.ordering.allowed,true);
+});

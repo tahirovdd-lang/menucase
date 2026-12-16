@@ -679,14 +679,9 @@ async function cabinet() {
         } finally {remove.disabled=false;}
       },'quiet');
       remove.classList.add('restaurant-delete');
-      const orderToggle=orderCheckbox('Разрешить онлайн-заказы',entry.ordering?.allowed===true);
-      const orderInput=orderToggle.querySelector('input');
-      orderInput.onchange=async()=>{
-        orderInput.disabled=true;
-        await attempt(async()=>{const {settings}=await orderApi('/api/manage/'+entry.slug+'/ordering',{action:'permission',allowed:orderInput.checked});entry.ordering=settings;status.textContent=settings.allowed?'Онлайн-заказы разрешены.':'Онлайн-заказы отключены.';});
-        orderInput.checked=entry.ordering?.allowed===true;orderInput.disabled=false;
-      };
-      actions.append(toggle,orderToggle,remove);
+      const switches=element('div','','venue-permissions');
+      switches.append(toggle,restaurantOrderingToggle(entry));
+      actions.append(switches,remove);
     }
     actions.append(link('Заказы',cabinetUrl(entry,'orders')),link('Оплаты',cabinetUrl(entry,'billing')));
     if (me.owner) actions.append(link('Администраторы',cabinetUrl(entry,'access')));
@@ -1795,6 +1790,25 @@ const adminOrderPayment={cash:'Наличными',card:'Картой при п�
 const adminMoney=n=>Number(n).toLocaleString('ru-RU')+' сум';
 function adminOrderNext(o){return o.status==='new'?['preparing','cancelled']:o.status==='preparing'?['ready','cancelled']:o.status==='ready'?(o.type==='delivery'?['delivering','cancelled']:['completed','cancelled']):o.status==='delivering'?['completed','cancelled']:[];}
 function orderCheckbox(label,checked=false){const el=element('label',label,'restaurant-switch'),input=element('input');input.type='checkbox';input.checked=checked;input.setAttribute('role','switch');el.prepend(input);return el;}
+function restaurantOrderingToggle(entry) {
+  const toggle=orderCheckbox('Приём заказов',entry.ordering?.allowed===true);
+  const input=toggle.querySelector('input');
+  input.setAttribute('aria-label','Приём заказов · '+entry.name);
+  input.onchange=async()=>{
+    input.disabled=true;
+    try {
+      await attempt(async()=>{
+        const {settings}=await orderApi('/api/manage/'+entry.slug+'/ordering',{action:'permission',allowed:input.checked});
+        entry.ordering=settings;
+        status.textContent=entry.name+' · '+(settings.allowed?'Приём заказов разрешён.':'Приём заказов отключён.');
+      });
+    } finally {
+      input.checked=entry.ordering?.allowed===true;
+      input.disabled=false;
+    }
+  };
+  return toggle;
+}
 async function showOrdering(venue,content){
  const endpoint='/api/manage/'+venue.slug+'/ordering';
  let {settings:s,botConfigured,bot}=await request(endpoint,{cache:'no-store'});
