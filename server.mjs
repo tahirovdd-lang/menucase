@@ -922,13 +922,18 @@ async function manageOrders(request,env,venue,owner,identity,action,id) {
     }
   }
   if(action==='ordering') {
-    if(method==='GET') return json({settings:orderSettings(venue),botConfigured:telegramLoginConfigured(env),bot:env.MENUCASE_TELEGRAM_BOT_USERNAME??''});
+    if(method==='GET') {
+      const settings=orderSettings(venue);
+      if(!owner&&!settings.allowed) return json({settings:{allowed:false,enabled:false}});
+      return json({settings,botConfigured:telegramLoginConfigured(env),bot:env.MENUCASE_TELEGRAM_BOT_USERNAME??''});
+    }
     if(method==='POST') {
       const body=await orderBody(request);
       if(!body) return error('Некорректный запрос.');
       const stored=await bucket.get(key),current=stored&&await stored.json();
       if(!current||(!owner&&!current.admins?.includes(identity))) return error('Нет доступа.',403);
       const settings=orderSettings(current);
+      if(!owner&&!settings.allowed) return error('Системный администратор ещё не разрешил онлайн-заказы.',403);
       if(body.action==='permission') {
         if(!owner||typeof body.allowed!=='boolean') return error('Нет доступа.',403);
         settings.allowed=body.allowed;

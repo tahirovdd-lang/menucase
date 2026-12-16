@@ -468,6 +468,37 @@ function cabinetUrl(venue,section='menu') {
   return venue ? '/admin?'+new URLSearchParams({venue:venue.slug,section}) : '/admin';
 }
 
+const orderingUnavailableMessage='Эта функция Вам недоступна, для того чтобы включить Приём заказов, обратитесь к администратору.';
+function showOrderingUnavailable() {
+  if(document.querySelector('.ordering-unavailable-dialog[open]')) return;
+  const modal=element('dialog','','order-dialog ordering-unavailable-dialog');
+  const message=element('p',orderingUnavailableMessage);
+  message.id='ordering-unavailable-message';
+  modal.setAttribute('aria-labelledby',message.id);
+  const close=button('Понятно',()=>modal.close());
+  modal.append(message,close);
+  modal.addEventListener('close',()=>modal.remove(),{once:true});
+  document.body.append(modal);
+  modal.showModal();
+}
+async function orderingPermitted(venue) {
+  if(me.owner) return true;
+  const {settings}=await request('/api/manage/'+venue.slug+'/ordering',{cache:'no-store'});
+  return settings.allowed===true;
+}
+function orderingLink(venue) {
+  const tab=link('Приём заказов',cabinetUrl(venue,'ordering'));
+  tab.addEventListener('click',event=>{
+    if(me.owner || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+    event.preventDefault();
+    attempt(async()=>{
+      if(await orderingPermitted(venue)) location.assign(tab.href);
+      else showOrderingUnavailable();
+    });
+  });
+  return tab;
+}
+
 function signInPanel() {
   const card=element('section','','admin-card sign-in-card');
   const google=link('Продолжить с Google','/auth/google');
@@ -810,6 +841,11 @@ function markerEditor(item,photoField,photoControls) {
   return editor;
 }
 async function manage(venue,section) {
+  const blocked=section==='ordering' && !(await orderingPermitted(venue));
+  if(blocked) {
+    section='menu';
+    history.replaceState(null,'',cabinetUrl(venue,section));
+  }
   $('#admin-title').textContent=venue.name;
   const heading=$('#admin-title').parentElement;
   heading.classList.add('admin-restaurant-heading');
@@ -826,7 +862,7 @@ async function manage(venue,section) {
   const nav=element('nav','','admin-nav');
   nav.setAttribute('aria-label','Разделы кабинета');
   for (const [key,label] of Object.entries(adminSections)) {
-    const tab=link(label,cabinetUrl(venue,key));
+    const tab=key==='ordering'?orderingLink(venue):link(label,cabinetUrl(venue,key));
     if (key===section) tab.setAttribute('aria-current','page');
     nav.append(tab);
   }
@@ -838,6 +874,7 @@ async function manage(venue,section) {
   else if (section==='orders') await showOrders(venue,content);
   else if (section==='ordering') await showOrdering(venue,content);
   else await manageMenu(venue,content);
+  if(blocked) showOrderingUnavailable();
 }
 
 async function showBilling(venue,content) {
@@ -1760,7 +1797,13 @@ function adminOrderNext(o){return o.status==='new'?['preparing','cancelled']:o.s
 function orderCheckbox(label,checked=false){const el=element('label',label,'restaurant-switch'),input=element('input');input.type='checkbox';input.checked=checked;input.setAttribute('role','switch');el.prepend(input);return el;}
 async function showOrdering(venue,content){
  const endpoint='/api/manage/'+venue.slug+'/ordering';
- let {settings:s,botConfigured,bot}=await request(endpoint);
+ let {settings:s,botConfigured,bot}=await request(endpoint,{cache:'no-store'});
+ if(!me.owner && !s.allowed) {
+   await manage(venue,'menu');
+   history.replaceState(null,'',cabinetUrl(venue,'menu'));
+   showOrderingUnavailable();
+   return;
+ }
  content.replaceChildren(element('h2','Приём онлайн-заказов'));
  if(me.owner){
    const permission=orderCheckbox('Разрешить онлайн-заказы ресторану',s.allowed);
@@ -1845,7 +1888,7 @@ async function showOrders(venue,content){
    }finally{busy=false;}
  }
  filter.onchange=drawOrders;
- toolbar.append(filter,button('Обновить',refresh,'quiet'),sound,link('Приём заказов',cabinetUrl(venue,'ordering')));
+ toolbar.append(filter,button('Обновить',refresh,'quiet'),sound,orderingLink(venue));
  content.replaceChildren(element('h2','Заказы'),stats,toolbar,list);
  await refresh();
  const poll=setInterval(()=>{if(!content.isConnected){clearInterval(poll);return;}refresh().catch(()=>{});},5000);

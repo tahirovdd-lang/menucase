@@ -159,3 +159,51 @@ test('business lunch and combo categories can be switched independently and orde
    assert.equal((await req('/api/orders/one',{body:o})).status,201);
  }
 });
+
+test('ordering settings remain locked until owner grants permission, including after revocation',async t=>{
+  const {req,settings}=await setup(t);
+  const path='/api/manage/one/ordering';
+  const get=async who=>(await (await req(path,{who})).json()).settings;
+  assert.deepEqual(await get('one'),{allowed:false,enabled:false});
+  assert.equal((await get('owner')).prepMinutes,30);
+  for(const body of [{action:'toggle',enabled:false},{action:'link'},{action:'disconnect'},{...settings,enabled:false}])
+    assert.equal((await req(path,{who:'one',body})).status,403);
+  assert.equal((await req(path,{who:'owner',body:{action:'permission',allowed:true}})).status,200);
+  assert.equal((await get('one')).allowed,true);
+  assert.equal((await get('one')).enabled,false);
+  assert.equal((await req(path,{who:'one',body:{...settings,enabled:false,prepMinutes:45}})).status,200);
+  assert.equal((await get('one')).prepMinutes,45);
+  assert.equal((await req(path,{who:'owner',body:{action:'permission',allowed:false}})).status,200);
+  assert.deepEqual(await get('one'),{allowed:false,enabled:false});
+  assert.equal((await req(path,{who:'one',body:{action:'link'}})).status,403);
+  assert.equal((await get('owner')).prepMinutes,45);
+  assert.equal((await req('/api/manage/one/orders',{who:'one'})).status,200);
+});
+
+test('ordering link stays visible and either opens centered dialog or navigates by permission',async()=>{
+  const {readFile}=await import('node:fs/promises');
+  const src=await readFile(new URL('../public/app.js',import.meta.url),'utf8');
+  const code=src.slice(src.indexOf('const orderingUnavailableMessage='),src.indexOf('function signInPanel()'));
+  let allowed=false,modal=null,navigated='',checks=0;
+  const el=(tag,text,className)=>({tag,text,className,children:[],append(...nodes){this.children.push(...nodes);},setAttribute(){},addEventListener(name,cb){this[name==='close'?'closeEvent':name]=cb;},showModal(){this.open=true;modal=this;},close(){this.open=false;this.closeEvent?.();},remove(){modal=null;}});
+  const doc={querySelector:()=>modal?.open?modal:null,body:{append(){}}};
+  const me={owner:false};
+  const {orderingLink}=new Function('element','button','document','me','link','cabinetUrl','request','attempt','location',code+';return {orderingLink};')(
+    el,(text,run)=>({text,run}),doc,me,(text,href)=>Object.assign(el('a',text),{href}),(_,section)=>'/admin?section='+section,
+    async()=>{checks++;return {settings:{allowed}};},run=>run(),{assign:href=>navigated=href});
+  const tab=orderingLink({slug:'one'});
+  assert.equal(tab.text,'Приём заказов');
+  let prevented=false;
+  const click=async()=>{tab.click({preventDefault(){prevented=true;}});await new Promise(resolve=>setImmediate(resolve));};
+  await click();
+  assert.equal(prevented,true);assert.equal(navigated,'');assert.equal(modal.open,true);
+  assert.match(modal.children[0].text,/Эта функция Вам недоступна/);
+  assert.equal(modal.children[1].text,'Понятно');
+  modal.children[1].run();assert.equal(modal,null);
+  allowed=true;
+  await click();
+  assert.equal(navigated,'/admin?section=ordering');
+  me.owner=true;prevented=false;
+  await click();
+  assert.equal(prevented,false);assert.equal(checks,2);
+});
