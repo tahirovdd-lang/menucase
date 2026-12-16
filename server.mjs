@@ -732,6 +732,38 @@ async function backgroundAsset(bucket,slug) {
   }
   return object;
 }
+const socialPlatforms={
+  instagram:['instagram.com'],
+  google:['google.com','google.ru','google.uz','goo.gl','g.page'],
+  yandex:['yandex.ru','yandex.uz','yandex.com','yandex.kz','ya.ru','yandex.com.tr'],
+  gis:['2gis.uz','2gis.ru','2gis.com','2gis.kz','2gis.ae','2gis.kg'],
+  tripadvisor:['tripadvisor.com','tripadvisor.ru','tripadvisor.co.uk','tripadvisor.com.tr','tripadvisor.es']
+};
+function socialUrl(value,key) {
+  if(typeof value!=='string'||value.length>2048) return null;
+  const text=value.trim();
+  if(!text) return '';
+  try {
+    const url=new URL(text);
+    if(url.protocol!=='https:'||url.username||url.password||url.port) return null;
+    if(!socialPlatforms[key].some(host=>url.hostname===host||url.hostname.endsWith('.'+host))) return null;
+    return url.href.length<=2048?url.href:null;
+  } catch {return null;}
+}
+function socialSettings(venue) {
+  const stored=venue.socialLinks??{};
+  return {reviewsEnabled:stored.reviewsEnabled===true,...Object.fromEntries(Object.keys(socialPlatforms).map(key=>{
+    const entry=stored[key];
+    return [key,{enabled:entry?.enabled===true,url:socialUrl(entry?.url??'',key)??''}];
+  }))};
+}
+function publicSocialLinks(venue) {
+  const settings=socialSettings(venue);
+  return Object.fromEntries(Object.keys(socialPlatforms).flatMap(key=>{
+    const {enabled,url}=settings[key];
+    return enabled&&url&&(key==='instagram'||settings.reviewsEnabled)?[[key,url]]:[];
+  }));
+}
 function menuLogo(slug,uploaded) {
   return uploaded ? '/api/restaurants/'+slug+'/logo' : '';
 }
@@ -1193,7 +1225,7 @@ async function api(request, url, env, sections) {
       if (categoryEnabled(restaurant,category)&&await bucket.get('category-photo/'+slug+'/'+category)) categoryPhotos[category]='/api/restaurants/'+slug+'/category-photo/'+category;
     }
     const logo = await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
-    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),background:menuBackground(slug,await backgroundAsset(bucket,slug)),ordering:publicOrdering(restaurant,env),categoryVisibility:categoryVisibility(restaurant),businessLunchHours:categoryEnabled(restaurant,'business-lunch')?lunchHours(restaurant):null},items,categoryPhotos});
+    return json({restaurant:{name:restaurant.name,slug,logo:menuLogo(slug,logo),background:menuBackground(slug,await backgroundAsset(bucket,slug)),socialLinks:publicSocialLinks(restaurant),ordering:publicOrdering(restaurant,env),categoryVisibility:categoryVisibility(restaurant),businessLunchHours:categoryEnabled(restaurant,'business-lunch')?lunchHours(restaurant):null},items,categoryPhotos});
   }
   const token = cookieValue(request,'menu_session');
   const session = token && /^[a-f0-9]{64}$/.test(token) && await read(bucket,await sessionKey(token));
@@ -1318,6 +1350,23 @@ async function api(request, url, env, sections) {
   const venue = await read(bucket,'restaurant/'+slug);
   if (!canManageVenue(venue)) return error('Нет доступа к этому ресторану.',403);
   if (['orders','ordering'].includes(action)) return manageOrders(request,env,venue,owner,identity,action,id);
+  if(action==='social-links') {
+    if(method==='GET') return json({socialLinks:socialSettings(venue)});
+    if(method!=='POST') return error('Действие не поддерживается.',405);
+    let body;
+    try {body=await orderBody(request);} catch {return error('Некорректный запрос.');}
+    if(!body||typeof body.reviewsEnabled!=='boolean') return error('Некорректные настройки ссылок.');
+    const next={reviewsEnabled:body.reviewsEnabled};
+    for(const key of Object.keys(socialPlatforms)) {
+      const entry=body[key],url=socialUrl(entry?.url,key);
+      if(typeof entry?.enabled!=='boolean'||url===null) return error('Укажите корректную HTTPS-ссылку соответствующей платформы.');
+      next[key]={enabled:entry.enabled,url};
+    }
+    const key='restaurant/'+slug,stored=await bucket.get(key),current=stored&&await stored.json();
+    if(!canManageVenue(current)) return error('Нет доступа к этому ресторану.',403);
+    const saved=await bucket.put(key,JSON.stringify({...current,socialLinks:next}),{onlyIf:{etagMatches:stored.etag}});
+    return saved?json({socialLinks:next}):error('Настройки изменились. Повторите действие.',409);
+  }
   if(action==='category-visibility') {
     if(method==='GET') return json({categoryVisibility:categoryVisibility(venue)});
     if(method!=='POST') return error('Действие не поддерживается.',405);
@@ -1454,7 +1503,7 @@ async function api(request, url, env, sections) {
   if (method === 'GET') {
     if (action==='appearance') {
       const logo=await (bucket.head ? bucket.head('logo/'+slug) : bucket.get('logo/'+slug));
-      return json({restaurant:{logo:menuLogo(slug,logo),background:menuBackground(slug,await backgroundAsset(bucket,slug))}});
+      return json({restaurant:{logo:menuLogo(slug,logo),background:menuBackground(slug,await backgroundAsset(bucket,slug)),socialLinks:socialSettings(venue)}});
     }
     return json({items:(await menuItems(bucket,prefix)).map(menuItemView),categoryVisibility:categoryVisibility(venue),businessLunchHours:lunchHours(venue)});
   }

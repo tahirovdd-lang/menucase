@@ -151,6 +151,7 @@ function lunchHoursText(hours,code) {
 }
 
 function draw() {
+  renderSocialLinks();
   const filters=$('#filters');
   const scrollLeft=filters.scrollLeft;
   const available=visibleCategories(restaurant?.categoryVisibility,items,categoryPhotos);
@@ -1499,12 +1500,99 @@ function applyMenuBackground() {
     document.body.style.setProperty('--menu-background','url('+JSON.stringify(url.pathname+url.search)+')');
   } else document.body.style.removeProperty('--menu-background');
 }
+const reviewPlatforms={google:'Google Maps',yandex:'Яндекс Карты',gis:'2ГИС',tripadvisor:'Tripadvisor'};
+const socialWords={
+  ru:['Оставьте отзыв','Оставьте отзыв о нас','Выберите удобную для вас платформу','Закрыть'],
+  uz:['Fikr qoldiring','Biz haqimizda fikr qoldiring','Oʻzingizga qulay platformani tanlang','Yopish'],
+  en:['Leave a review','Leave us a review','Choose your preferred platform','Close'],
+  tg:['Назари худро нависед','Дар бораи мо назар нависед','Платформаи бароятон мувофиқро интихоб кунед','Пӯшидан'],
+  tr:['Yorum bırakın','Bize yorum bırakın','Tercih ettiğiniz platformu seçin','Kapat'],
+  zh:['留下评价','欢迎评价我们','请选择您喜欢的平台','关闭'],
+  es:['Deja una reseña','Déjanos una reseña','Elige la plataforma que prefieras','Cerrar']
+};
+const reviewPlatformNames={
+  ru:reviewPlatforms,
+  uz:{google:'Google Maps',yandex:'Yandex Maps',gis:'2GIS',tripadvisor:'Tripadvisor'},
+  en:{google:'Google Maps',yandex:'Yandex Maps',gis:'2GIS',tripadvisor:'Tripadvisor'},
+  tg:{google:'Google Maps',yandex:'Яндекс Харитаҳо',gis:'2GIS',tripadvisor:'Tripadvisor'},
+  tr:{google:'Google Haritalar',yandex:'Yandex Haritalar',gis:'2GIS',tripadvisor:'Tripadvisor'},
+  zh:{google:'谷歌地图',yandex:'Yandex 地图',gis:'2GIS',tripadvisor:'Tripadvisor'},
+  es:{google:'Google Maps',yandex:'Yandex Maps',gis:'2GIS',tripadvisor:'Tripadvisor'}
+};
+function externalSocialLink(label,url) {
+  const a=link(label,url);
+  a.target='_blank';a.rel='noopener noreferrer';
+  return a;
+}
+function openReviewDialog() {
+  const entries=Object.entries(reviewPlatforms).filter(([key])=>restaurant?.socialLinks?.[key]);
+  if(!entries.length||$('.review-dialog[open]')) return;
+  const words=socialWords[languageCode]??socialWords.ru;
+  const modal=element('dialog','','order-dialog review-dialog');
+  const heading=element('h2',words[1]);heading.id='review-dialog-title';
+  modal.setAttribute('aria-labelledby',heading.id);
+  modal.append(heading,element('p',words[2],'admin-muted'));
+  const list=element('div','','review-platforms');
+  for(const [key,label] of entries) {
+    const a=externalSocialLink(reviewPlatformNames[languageCode]?.[key]??label,restaurant.socialLinks[key]);a.className='review-platform';
+    const arrow=element('span','›');arrow.setAttribute('aria-hidden','true');a.append(arrow);
+    list.append(a);
+  }
+  modal.append(list,button(words[3],()=>modal.close(),'quiet'));
+  modal.addEventListener('close',()=>modal.remove(),{once:true});
+  document.body.append(modal);modal.showModal();
+}
+function renderSocialLinks() {
+  if(adminPage||!slug||dishId) return;
+  const heading=$('.menu-heading');
+  if(!heading) return;
+  const links=restaurant?.socialLinks??{};
+  const old=heading.querySelector('.menu-social-links');
+  const signature=JSON.stringify([languageCode,links]);
+  if(old?.dataset.signature===signature) return;
+  old?.remove();
+  $('.review-dialog[open]')?.close();
+  const bar=element('div','','menu-social-links');bar.dataset.signature=signature;
+  if(links.instagram) {
+    const a=externalSocialLink('Instagram',links.instagram);a.className='quiet menu-social-link';
+    const icon=element('span','','instagram-icon');icon.setAttribute('aria-hidden','true');a.prepend(icon);bar.append(a);
+  }
+  if(Object.keys(reviewPlatforms).some(key=>links[key])) {
+    const words=socialWords[languageCode]??socialWords.ru;
+    const review=button(words[0],openReviewDialog,'quiet menu-social-link');
+    const icon=element('span','☆','review-star');icon.setAttribute('aria-hidden','true');review.prepend(icon);bar.append(review);
+  }
+  if(bar.childElementCount) heading.append(bar);
+}
+function socialEditor(manager,initial) {
+  const section=element('section','','background-editor social-editor');
+  section.append(element('h2','Социальные сети и отзывы'));
+  const current=initial??{};
+  const reviewToggle=orderCheckbox('Показывать кнопку «Оставьте отзыв»',current.reviewsEnabled===true);
+  const rows=Object.entries({instagram:'Instagram',...reviewPlatforms}).map(([key,label])=>{
+    const box=element('div','','social-editor-row');
+    const toggle=orderCheckbox('Показывать '+label,current[key]?.enabled===true);
+    const urlField=field('Ссылка · '+label,key,{type:'url',required:false,maxlength:2048,value:current[key]?.url??'',placeholder:'https://'});
+    box.append(toggle,urlField);
+    return {key,box,toggle:toggle.querySelector('input'),input:urlField.querySelector('input')};
+  });
+  const instagram=rows[0],reviews=rows.slice(1);
+  section.append(form('Сохранить ссылки',[instagram.box,reviewToggle,...reviews.map(row=>row.box)],async()=>{
+    const body={reviewsEnabled:reviewToggle.querySelector('input').checked};
+    for(const row of rows) body[row.key]={enabled:row.toggle.checked,url:row.input.value.trim()};
+    const result=await request(manager+'/social-links',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+    Object.assign(current,result.socialLinks);
+    status.textContent='Ссылки сохранены.';
+  }));
+  return section;
+}
 async function editLogo(venue,content) {
   const manager='/api/manage/'+venue.slug;
   const {restaurant:details}=await request(manager+'/appearance');
   const endpoint=manager+'/logo';
 
   let background=details.background;
+  const social=details.socialLinks??{};
   function render(logo) {
     content.replaceChildren(element('h2','Логотип'),element('p','Логотип будет виден гостям в шапке меню.','admin-muted'));
     if (logo) {
@@ -1556,7 +1644,7 @@ async function editLogo(venue,content) {
       render(logo);
       status.textContent='Стандартный фон восстановлен.';
     },'quiet'));
-    content.append(section);
+    content.append(section,socialEditor(manager,social));
   }
 
   render(details.logo);
