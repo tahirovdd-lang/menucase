@@ -57,3 +57,10 @@ test('import recognizes business lunch labels with nonbreaking hyphens and other
  assert.throws(()=>parse('Категория\tНазвание\tЦена\nБизнес-ланч\tКомбо 1\tнет'),/неверная цена/);
  assert.throws(()=>parse('Категория\tНазвание\tЦена\nБизнес-ланч\t\t65000'),/отсутствует название/);
 });
+
+test('pizza size columns and nutrition are parsed without duplicate cards',()=>{
+ const [pizza]=parse('Категория\tНазвание\tЦена\t25 см\t30 см\t35 см\tКалории\tБелки\tЖиры\tУглеводы\nПицца\tМилли пицца\t80000\t80000\t115000\t150000\t268\t12\t12\t28');
+ assert.deepEqual(pizza.sizes,{'25':80000,'30':115000,'35':150000});
+ assert.deepEqual(pizza.nutrition,{calories:268,protein:12,fat:12,carbs:28});
+ assert.throws(()=>parse('Категория\tНазвание\tЦена\t25 см\nСупы\tБорщ\t10000\t5000'));
+});

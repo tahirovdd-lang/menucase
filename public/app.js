@@ -121,7 +121,7 @@ function updateSelection() {
   $('#next').hidden = index>=list.length-1;
   const details = $('#details');
   details.replaceChildren(element('h2',item ? dishName(item) : t('empty')));
-  if (item) {details.append(element('p',dishDescription(item)),element('span',priceText(item.price),'price'));const action=orderButtons(item);if(action)details.append(action);}
+  if (item) {details.append(element('p',dishDescription(item)),dishPriceControls(item));}
 }
 function categoryUrl(group,section) {
   const params=new URLSearchParams();
@@ -387,8 +387,7 @@ function showDish(item) {
   const categoryName=sectionName(item.section) ?? t(item.category);
   copy.append(element('p',categoryName,'eyebrow'),element('h1',dishName(item)));
   if (dishDescription(item)) copy.append(element('p',dishDescription(item)));
-  copy.append(element('span',priceText(item.price),'price'));
-  const action=orderButtons(item);if(action)copy.append(action);
+  copy.append(dishPriceControls(item));
   const nutrition=dishNutrition(item.nutrition);
   if (nutrition) copy.append(nutrition);
   const markers=item.markers ?? [];
@@ -1009,6 +1008,8 @@ function parseMenuImport(raw) {
   const header=table.shift()?.map(norm)||[];
   const col=(...names)=>header.findIndex(v=>names.includes(v));
   const catCol=col('категория','подкатегория','category'),nameCol=col('название','название блюда','name'),priceCol=col('цена','цена, сум','цена, сумм','price');
+  const sizeCols=['25','30','35'].map(size=>[size,col(size+' см')]);
+  const macroCols=[['calories',col('калории','ккал')],['protein',col('белки')],['fat',col('жиры')],['carbs',col('углеводы')]];
   const descCol=col('описание','description'),qtyCol=col('количество','кол-во'),unitCol=col('единицы измерения','единица измерения');
   if([catCol,nameCol,priceCol].some(i=>i<0))throw new Error('Не найдены заголовки «Категория», «Название», «Цена».');
   const mapping=new Map();
@@ -1039,7 +1040,10 @@ function parseMenuImport(raw) {
     if(name.length>100||description.length>500)throw new Error('Строка '+(i+2)+': слишком длинное название или описание.');
     const [category,section]=mapped,key=JSON.stringify([category,section,norm(name)]);
     if(seen.has(key))throw new Error('Повторяющаяся позиция: '+name);
-    seen.add(key);data.push({category,section,name,price,description});
+    const sizes={},nutrition={};
+    for(const [size,index] of sizeCols){const raw=String(r[index]??'').trim();if(raw){const amount=orderAmount(raw);if(amount===null||section!=='pizza')throw new Error('Строка '+(i+2)+': неверная цена размера.');sizes[size]=amount;}}
+    for(const [nutrient,index] of macroCols){const raw=String(r[index]??'').trim();if(raw){const number=Number(raw.replace(',','.'));if(!/^\d+(?:[.,]\d{1,2})?$/.test(raw)||number>(nutrient==='calories'?1000:100))throw new Error('Строка '+(i+2)+': неверное КБЖУ.');nutrition[nutrient]=number;}}
+    seen.add(key);data.push({category,section,name,price,description,...(Object.keys(sizes).length?{sizes}:{}),...(Object.keys(nutrition).length?{nutrition}:{})});
   }
   return data;
 }
@@ -1288,7 +1292,7 @@ async function manageMenu(venue,content) {
       for(const item of prepared){
         const title=sectionName(item.section)||t(item.category);
         counts[title]=(counts[title]||0)+1;
-        const line=element('div','','admin-item');line.append(element('strong',item.name),element('span',title,'admin-muted'),element('strong',Number(item.price).toLocaleString('ru-RU')+' сум'));
+        const line=element('div','','admin-item');line.append(element('strong',item.name),element('span',title,'admin-muted'),element('strong',item.sizes?Object.entries(item.sizes).map(([size,price])=>size+' см: '+price.toLocaleString('ru-RU')).join(' · '):Number(item.price).toLocaleString('ru-RU')+' сум'));
         preview.append(line);
       }
       summary.textContent=prepared.length+' позиций · '+Object.entries(counts).map(([key,n])=>key+': '+n).join(' · ');
@@ -1322,6 +1326,11 @@ async function manageMenu(venue,content) {
     }
     updateSectionField(entry?.section ?? '');
     select.addEventListener('change',()=>updateSectionField());
+    const sizeEditor=element('fieldset','','nutrition-editor');
+    sizeEditor.append(element('legend','Размеры пиццы · цена в сумах'));
+    for(const size of ['25','30','35'])sizeEditor.append(field(size+' см','size-'+size,{value:entry?.sizes?.[size]??'',required:false,maxlength:12}));
+    function showSizeEditor(){sizeEditor.hidden=sectionSelect.value!=='pizza';}
+    showSizeEditor();select.addEventListener('change',showSizeEditor);sectionSelect.addEventListener('change',showSizeEditor);
     const photoField=field('Фото · JPG, PNG или WebP до 4 МБ','photo',{type:'file',required:false});
     const photoControls=element('div','','dish-photo-controls');photoControls.append(photoField);
     const markersField=markerEditor(entry,photoField,photoControls);
@@ -1330,13 +1339,23 @@ async function manageMenu(venue,content) {
       (()=>{const details=element('details','','translation-fields');details.append(element('summary','Переводы названий · открыть для проверки или редактирования'));for(const [code,lang] of Object.entries(languages)){if(code!=='ru')details.append(field('Название · '+lang.name,'name-'+code,{value:entry?.names?.[code],maxlength:240,required:false}));}return details;})(),
       categoryField,
       sectionField,
-      field('Цена','price',{value:entry?.price,maxlength:32,placeholder:'45 000 сум'}),
+      field('Цена','price',{value:entry?.price,maxlength:32,placeholder:'45 000 сум',required:false}),
+      sizeEditor,
       field('Описание · основной язык','description',{type:'textarea',value:entry?.description,maxlength:500,required:false}),
       (()=>{const details=element('details','','translation-fields');details.append(element('summary','Переводы описаний · открыть для проверки или редактирования'));for(const [code,lang] of Object.entries(languages)){if(code!=='ru')details.append(field('Описание · '+lang.name,'description-'+code,{type:'textarea',value:entry?.descriptions?.[code],maxlength:1500,required:false}));}return details;})(),
       nutritionEditor(entry),
       photoControls,
       markersField
     ],async data=>{
+      const sizes={};
+      if(data.get('section')==='pizza')for(const size of ['25','30','35']){
+        const raw=String(data.get('size-'+size)??'').trim();if(!raw)continue;
+        const amount=orderAmount(raw);if(amount===null)throw new Error('Проверьте цену размера '+size+' см.');
+        sizes[size]=amount;
+      }
+      data.set('sizes',JSON.stringify(sizes));
+      if(Object.keys(sizes).length)data.set('price',String(Math.min(...Object.values(sizes)))+' сум');
+      else if(!String(data.get('price')??'').trim())throw new Error('Укажите цену.');
       const descriptions={};
       for (const code of Object.keys(languages)) if (code!=='ru') descriptions[code]=String(data.get('description-'+code) ?? '');
       data.set('descriptions',JSON.stringify(descriptions));
@@ -1746,20 +1765,33 @@ let pendingOrder=orderStored(trackKey+':pending',null);
 if(!pendingOrder?.id||!pendingOrder?.token)pendingOrder=null;
 let orderDialog,orderPoll;
 function cartItems() {
- return Object.entries(cart).map(([id,line])=>({item:items.find(x=>x.id===id),id,quantity:line?.quantity,comment:line?.comment||''})).filter(x=>Number.isInteger(x.quantity)&&x.quantity>0&&x.quantity<=99);
+ return Object.entries(cart).map(([id,line])=>({item:items.find(x=>x.id===(line?.itemId??id)),id,size:line?.size,quantity:line?.quantity,comment:line?.comment||''})).filter(x=>Number.isInteger(x.quantity)&&x.quantity>0&&x.quantity<=99);
 }
-function orderAvailable(item) {return item&&item.category!=='other'&&restaurant?.categoryVisibility?.[item.category]!==false&&orderAmount(item.price)!==null&&!restaurant?.ordering?.stopList?.includes(item.id);}
-function orderButtons(item) {
+const dishSizes=item=>Object.entries(item?.sizes??{}).filter(([size,price])=>['25','30','35'].includes(size)&&Number.isSafeInteger(price)&&price>0);
+const sizeLabel=size=>size+' '+({ru:'см',uz:'sm',en:'cm',tg:'см',tr:'cm',zh:'厘米',es:'cm'}[languageCode]??'cm');
+const itemAmount=(item,size)=>dishSizes(item).length?(item.sizes?.[size]??null):(size===undefined?orderAmount(item?.price):null);
+function dishPriceControls(item){
+ const area=element('div','','dish-size-controls'),sizes=dishSizes(item);
+ if(!sizes.length){area.append(element('span',priceText(item.price),'price'));const action=orderButtons(item);if(action)area.append(action);return area;}
+ const choices=element('div','','dish-size-choices'),price=element('span','','price'),actions=element('div');
+ let selected=sizes[0][0];
+ function choose(size){selected=size;price.textContent=orderMoney(item.sizes[size]);for(const btn of choices.children)btn.setAttribute('aria-pressed',String(btn.dataset.size===size));actions.replaceChildren();const action=orderButtons(item,size);if(action)actions.append(action);}
+ for(const [size] of sizes){const btn=button(sizeLabel(size),()=>choose(size),'quiet');btn.dataset.size=size;choices.append(btn);}
+ area.append(choices,price,actions);choose(selected);return area;
+}
+function orderAvailable(item,size) {return item&&item.category!=='other'&&restaurant?.categoryVisibility?.[item.category]!==false&&itemAmount(item,size)!==null&&!restaurant?.ordering?.stopList?.includes(item.id);}
+function orderButtons(item,size) {
  if(!restaurant?.ordering?.enabled||item.category==='other'||restaurant?.categoryVisibility?.[item.category]===false) return null;
  const area=element('div','','order-item-actions');
  if(!restaurant.ordering.open) {area.append(element('small',ow(30)));return area;}
- if(!orderAvailable(item)) {area.append(element('small',ow(31)));return area;}
- const count=cart[item.id]?.quantity||0;
+ if(!orderAvailable(item,size)) {area.append(element('small',ow(31)));return area;}
+ const key=size?item.id+':'+size:item.id;
+ const count=cart[key]?.quantity||0;
  const add=button(ow(0)+(count?' · '+count:''),()=>{
-   const current=cart[item.id]||{quantity:0,comment:''};
-   cart[item.id]={...current,quantity:Math.min(99,current.quantity+1)};
+   const current=cart[key]||{quantity:0,comment:''};
+   cart[key]={...current,...(size?{itemId:item.id,size}:{}),quantity:Math.min(99,current.quantity+1)};
    persistCart();
-   area.replaceWith(orderButtons(item));
+   area.replaceWith(orderButtons(item,size));
  });
  area.append(add);return area;
 }
@@ -1769,7 +1801,7 @@ function renderCartBar(){
  const old=document.querySelector('.order-cart-bar');
  if(!restaurant?.ordering?.enabled&&!tracked.length&&!pendingOrder){old?.remove();document.body.classList.remove('has-order-bar');return;}
  const bar=element('aside','','order-cart-bar');
- const lines=cartItems(),count=lines.reduce((n,x)=>n+x.quantity,0),total=lines.reduce((n,x)=>n+(orderAmount(x.item?.price)||0)*x.quantity,0);
+ const lines=cartItems(),count=lines.reduce((n,x)=>n+x.quantity,0),total=lines.reduce((n,x)=>n+(itemAmount(x.item,x.size)||0)*x.quantity,0);
  if(restaurant?.ordering?.enabled){
    bar.append(button(ow(1)+' · '+count+' · '+orderMoney(total),openCart));
    if(restaurant.ordering.bot) {const botLink=link(ow(39),'https://t.me/'+restaurant.ordering.bot+'?start='+slug);botLink.className='quiet order-bot-link';bar.append(botLink);}
@@ -1804,9 +1836,9 @@ function openCart(){
  let valid=true,subtotal=0;
  const list=element('div','','order-cart-lines');
  for(const x of lines){
-   const price=orderAmount(x.item?.price),available=orderAvailable(x.item);
+   const price=itemAmount(x.item,x.size),available=orderAvailable(x.item,x.size);
    if(!available) valid=false;else subtotal+=price*x.quantity;
-   const card=element('div','','order-cart-line'),title=element('strong',x.item?dishName(x.item):ow(31));
+   const card=element('div','','order-cart-line'),title=element('strong',x.item?dishName(x.item)+(x.size?' · '+sizeLabel(x.size):''):ow(31));
    const controls=element('div','','order-qty');
    const qty=element('input');qty.type='number';qty.min=1;qty.max=99;qty.value=x.quantity;qty.setAttribute('aria-label',ow(3));
    const change=n=>{cart[x.id].quantity=Math.max(1,Math.min(99,Math.trunc(n)));persistCart();openCart();};
@@ -1845,7 +1877,7 @@ function openCart(){
        pendingOrder={id:hex(),token:hex()+hex()};
        orderStore(trackKey+':pending',pendingOrder);
      }
-     const {order}=await orderApi('/api/orders/'+slug,{...data,...pendingOrder,lines:lines.map(x=>({id:x.id,price:orderAmount(x.item.price),quantity:x.quantity,comment:cart[x.id].comment||''})),
+     const {order}=await orderApi('/api/orders/'+slug,{...data,...pendingOrder,lines:lines.map(x=>({id:x.item.id,...(x.size?{size:x.size}:{}),price:itemAmount(x.item,x.size),quantity:x.quantity,comment:cart[x.id].comment||''})),
        total:subtotal+(data.type==='delivery'?s.deliveryFee:0)});
      tracked=[{id:order.id,token:pendingOrder.token},...tracked.filter(x=>x.id!==order.id)].slice(0,20);
      orderStore(trackKey,tracked);pendingOrder=null;orderStore(trackKey+':pending',null);cart={};persistCart();
@@ -2049,5 +2081,6 @@ if (adminPage) {
   },5000);
   request('/api/me').then(data=>{me=data;updateHeaderAccess();}).catch(()=>{});
 }
+
 
 

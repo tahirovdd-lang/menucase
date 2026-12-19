@@ -229,3 +229,16 @@ test('owner restaurant list switch changes only the selected restaurant permissi
   fail=false;a.checked=false;await a.onchange();
   assert.equal(one.ordering.allowed,false);assert.equal(two.ordering.allowed,true);
 });
+
+test('two pizza sizes are accepted as separate order lines, missing and forged size prices are rejected',async t=>{
+ const {bucket,req,order,enable}=await setup(t);await enable();
+ await bucket.put('item/one/'+id,JSON.stringify({id,name:'Милли пицца',price:'80000 сум',sizes:{25:80000,30:115000,35:150000},category:'food',section:'pizza'}));
+ const o=order();
+ const lines=[{id,size:'25',quantity:1,price:80000},{id,size:'35',quantity:1,price:150000}];
+ assert.equal((await req('/api/orders/one',{body:{...o,lines:[{id,quantity:1,price:80000}],total:95000}})).status,409);
+ assert.equal((await req('/api/orders/one',{body:{...o,lines:[{...lines[1],price:80000}],total:95000}})).status,409);
+ const accepted=await req('/api/orders/one',{body:{...o,lines,total:245000}});
+ assert.equal(accepted.status,201);
+ const stored=await (await bucket.get('order/one/'+o.id)).json();
+ assert.equal(stored.lines[1].size,'35');assert.match(stored.lines[1].name,/35 см/);
+});

@@ -841,6 +841,16 @@ const orderPrice=value=>{
   const n=Number(raw.replace(/\s/g,''));
   return Number.isSafeInteger(n)&&n>0&&n<=1000000000?n:null;
 };
+function pizzaSizes(value) {
+  if(value===undefined||value===null) return {};
+  if(typeof value!=='object'||Array.isArray(value)) return null;
+  const out={};
+  for(const [size,price] of Object.entries(value)){
+    if(!['25','30','35'].includes(size)||!Number.isSafeInteger(price)||price<=0||price>1000000000)return null;
+    out[size]=price;
+  }
+  return out;
+}
 const orderSettings=venue=>{
   const s=venue?.ordering??{};
   return {allowed:s.allowed===true,enabled:s.enabled===true,types:s.types??['pickup'],payments:s.payments??['cash'],
@@ -900,15 +910,16 @@ async function publicOrder(request,env,slug,id) {
   if(!Array.isArray(body.lines)||!body.lines.length||body.lines.length>40) return error('Корзина пуста или слишком велика.');
   const lines=[],seen=new Set();
   for(const line of body.lines) {
-    if(!line||!idValid(line.id??'')||seen.has(line.id)||!Number.isInteger(line.quantity)||line.quantity<1||line.quantity>99) return error('Проверьте количество блюд.');
-    seen.add(line.id);
+    if(!line||!idValid(line.id??'')||(line.size!==undefined&&!['25','30','35'].includes(line.size))||seen.has(line.id+':'+(line.size??''))||!Number.isInteger(line.quantity)||line.quantity<1||line.quantity>99) return error('Проверьте количество блюд.');
+    seen.add(line.id+':'+(line.size??''));
     const item=await read(bucket,'item/'+slug+'/'+line.id);
-    const price=orderPrice(item?.price);
+    const sizes=pizzaSizes(item?.sizes)??{};
+    const price=Object.keys(sizes).length?(Object.hasOwn(sizes,line.size)?sizes[line.size]:null):(line.size===undefined?orderPrice(item?.price):null);
     if(!item||item.category==='other'||!categoryEnabled(venue,item.category)||price===null||s.stopList.includes(line.id)) return error('Позиция больше недоступна. Обновите меню.',409);
     if(line.price!==price) return error('Цена изменилась. Обновите меню.',409);
     const note=orderText(line.comment??'',200);
     if(note===null) return error('Слишком длинный комментарий.');
-    lines.push({id:item.id,name:item.name,quantity:line.quantity,price,comment:note,total:price*line.quantity});
+    lines.push({id:item.id,name:item.name+(line.size?' ('+line.size+' см)':''),...(line.size?{size:line.size}:{}),quantity:line.quantity,price,comment:note,total:price*line.quantity});
   }
   const subtotal=lines.reduce((sum,line)=>sum+line.total,0);
   if(subtotal<s.minimum) return error('Минимальная сумма заказа: '+s.minimum+' сум.');
@@ -1408,7 +1419,18 @@ async function api(request, url, env, sections) {
       if(!name||name.length>100||description.length>500||!Object.hasOwn(sections,category)||
          typeof section!=='string'||(section&&!sections[category].has(section))||
          !Number.isSafeInteger(amount)||amount<=0||amount>1000000000) return error('Проверьте строку '+(index+1)+': название, подкатегорию и цену.');
-      const entry={name,category,section,description,price:String(amount)+' сум'};
+      const sizes=pizzaSizes(row.sizes);
+      if(!sizes||(Object.keys(sizes).length&&section!=='pizza'))return error('Проверьте размеры пиццы в строке '+(index+1)+'.');
+      const nutrition={};
+      if(row.nutrition!==undefined){
+        if(!row.nutrition||typeof row.nutrition!=='object'||Array.isArray(row.nutrition))return error('Проверьте КБЖУ в строке '+(index+1)+'.');
+        for(const [key,value] of Object.entries(row.nutrition)){
+          if(!['calories','protein','fat','carbs'].includes(key)||typeof value!=='number'||!Number.isFinite(value)||value<0||value>(key==='calories'?1000:100))return error('Проверьте КБЖУ в строке '+(index+1)+'.');
+          nutrition[key]=value;
+        }
+      }
+      const entry={name,category,section,description,price:String(Object.keys(sizes).length?Math.min(...Object.values(sizes)):amount)+' сум',
+        ...(Object.keys(sizes).length?{sizes}:{}),...(Object.keys(nutrition).length?{nutrition}: {})};
       const ident=identity(entry);
       if(duplicates.has(ident)) return error('Повторяющееся название в одной подкатегории: '+name);
       duplicates.add(ident);incoming.push(entry);
@@ -1418,7 +1440,7 @@ async function api(request, url, env, sections) {
     for(const [index,entry] of incoming.entries()) {
       const ident=identity(entry),old=existing.get(ident);
       if(old) {
-        (orderPrice(old.price)===orderPrice(entry.price)?skipped:conflicts).push(entry.name);
+        (orderPrice(old.price)===orderPrice(entry.price)&&JSON.stringify(old.sizes??{})===JSON.stringify(entry.sizes??{})?skipped:conflicts).push(entry.name);
         continue;
       }
       const digest=await hash('menu-import:'+slug+':'+ident);
@@ -1570,7 +1592,7 @@ async function api(request, url, env, sections) {
     if (!menuCategories.includes(category)) return error('Выберите категорию.');
     const section = form.get('section') ?? '';
     if (section && !sections[category].has(section)) return error('Выберите подкатегорию выбранной категории.');
-    const price = String(form.get('price') ?? '').trim();
+    let price = String(form.get('price') ?? '').trim();
     const markers = JSON.parse(String(form.get('markers') ?? '[]'));
     if (!Array.isArray(markers) || markers.length > 12 || markers.some(marker =>
       !marker || typeof marker.name !== 'string' || !marker.name.trim() || marker.name.length > 60 ||
@@ -1583,6 +1605,11 @@ async function api(request, url, env, sections) {
     const stored=action==='new' ? null : await bucket.get(key);
     const previous=stored ? await stored.json() : null;
     if (action !== 'new' && !previous) return error('Позиция не найдена.',404);
+    let sizes;
+    try {sizes=pizzaSizes(form.has('sizes')?JSON.parse(String(form.get('sizes'))):previous?.sizes);}catch{return error('Проверьте размеры пиццы.');}
+    if(!sizes)return error('Проверьте размеры пиццы.');
+    if(section!=='pizza')sizes={};
+    if(Object.keys(sizes).length)price=String(Math.min(...Object.values(sizes)))+' сум';
     const nutrition={...previous?.nutrition};
     for (const [nutrient,limit] of Object.entries({calories:1000,protein:100,fat:100,carbs:100})) {
       const raw=form.get('nutrition-'+nutrient);
@@ -1634,6 +1661,7 @@ async function api(request, url, env, sections) {
     if(!description) for(const code of translationCodes) delete descriptions[code];
     const item = await primeMenuTranslations(env,withKnownContent({id:itemId,name,names,description,descriptions,category,price,markers,photoId,created:previous?.created ?? Date.now(),photo:photoId ? '/api/restaurants/'+slug+'/photo/'+photoId : (removePhoto?'':(previous?.photo ?? ''))}));
     if (Object.keys(nutrition).length) item.nutrition=nutrition;
+    if (Object.keys(sizes).length) item.sizes=sizes;
     if (section) item.section=section;
     try {
       await bucket.put(key,JSON.stringify(item));
